@@ -1,5 +1,6 @@
 // Dashboard 页面测试保护首页 hook 装配和统计入口，避免页面层绕过 domain 模型直接计算金额。
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,7 +28,10 @@ interface MockSubscriptionDetailResult {
 
 const mocks = vi.hoisted(() => ({
   handleAddSubscription: vi.fn(),
+  handleCloneSubscription: vi.fn(),
   handleDeleteSubscription: vi.fn(),
+  handleRenewSubscription: vi.fn(),
+  handleTogglePinnedSubscription: vi.fn(),
   handleEditDialogOpenChange: vi.fn(),
   handleEditSubscription: vi.fn(),
   handleTogglePublicHiddenSubscription: vi.fn(),
@@ -35,7 +39,8 @@ const mocks = vi.hoisted(() => ({
   ratesLoading: false,
   ratesLocked: true,
   provider: "exchange-api",
-  upcomingRenewalsCalls: [] as Array<{ count: number; today: string }>,
+  renewDialogOpen: false,
+  cloneDialogOpen: false,
   useSettings: vi.fn(),
   useSubscriptionAnalytics: vi.fn<() => MockSubscriptionAnalyticsResult>(),
   useSubscriptionDetail: vi.fn<(id: string | null) => MockSubscriptionDetailResult>(),
@@ -56,12 +61,33 @@ vi.mock("@/components/loading-skeleton", () => ({
   DashboardPageSkeleton: () => <div data-testid="dashboard-skeleton" />,
 }));
 
+vi.mock("@/components/ui/virtualized-list", () => ({
+  VirtualizedList: ({
+    count,
+    renderItem,
+    testId,
+  }: {
+    count: number;
+    renderItem: (index: number, virtualItem: { index: number }) => ReactNode;
+    testId?: string;
+  }) => (
+    <div data-testid={testId}>
+      {Array.from({ length: count }, (_, index) => (
+        <div key={index}>{renderItem(index, { index })}</div>
+      ))}
+    </div>
+  ),
+}));
+
 vi.mock("@/components/subscription-card", () => ({
   SubscriptionCard: ({
     subscription,
     today,
     inheritedReminderDays,
     priceReferenceCurrency,
+    onClone,
+    onRenew,
+    onTogglePinned,
     onTogglePublicHidden,
     onViewDetails,
   }: {
@@ -69,11 +95,14 @@ vi.mock("@/components/subscription-card", () => ({
     today: string;
     inheritedReminderDays: number;
     priceReferenceCurrency: string | null;
+    onClone?: (id: string) => void;
+    onRenew?: (id: string) => void;
+    onTogglePinned?: (id: string) => void;
     onTogglePublicHidden?: (id: string) => void;
     onViewDetails?: (id: string) => void;
   }) => (
     <article data-testid="subscription-card">
-      {subscription.name}
+      <span data-testid="subscription-card-name">{subscription.name}</span>
       <span data-testid="subscription-card-reminder">{inheritedReminderDays}</span>
       <span data-testid="subscription-card-reference">{priceReferenceCurrency ?? "off"}</span>
       <span data-testid="subscription-card-today">{today}</span>
@@ -83,15 +112,45 @@ vi.mock("@/components/subscription-card", () => ({
       <button type="button" onClick={() => onTogglePublicHidden?.(subscription.id)}>
         公开切换 {subscription.name}
       </button>
+      {onRenew ? <button type="button" onClick={() => onRenew(subscription.id)}>续订 {subscription.name}</button> : null}
+      {onClone ? <button type="button" onClick={() => onClone(subscription.id)}>复制 {subscription.name}</button> : null}
+      {onTogglePinned ? <button type="button" onClick={() => onTogglePinned(subscription.id)}>置顶 {subscription.name}</button> : null}
     </article>
   ),
 }));
 
 vi.mock("@/components/subscription-detail-dialog", () => ({
-  SubscriptionDetailDialog: ({ open, subscription, today, priceReferenceCurrency }: { open: boolean; subscription: Subscription | null; today: string; priceReferenceCurrency: string | null }) => (
+  SubscriptionDetailDialog: ({
+    open,
+    subscription,
+    today,
+    priceReferenceCurrency,
+    onRenewSubscription,
+  }: {
+    open: boolean;
+    subscription: Subscription | null;
+    today: string;
+    priceReferenceCurrency: string | null;
+    onRenewSubscription?: (id: string) => void;
+  }) => (
     <div data-testid="subscription-detail-dialog">
       {open && subscription ? <span>{subscription.name} 详情 {priceReferenceCurrency ?? "off"} {today}</span> : null}
+      {open && subscription && onRenewSubscription ? (
+        <button type="button" onClick={() => onRenewSubscription(subscription.id)}>详情续订 {subscription.name}</button>
+      ) : null}
     </div>
+  ),
+}));
+
+vi.mock("@/components/renew-subscription-dialog-loader", () => ({
+  DeferredRenewSubscriptionDialog: ({ open }: { open: boolean }) => (
+    <div data-testid="renew-subscription-dialog" data-open={String(open)} />
+  ),
+}));
+
+vi.mock("@/components/subscription-dialog", () => ({
+  SubscriptionDialog: ({ mode, open }: { mode: string; open: boolean }) => (
+    <div data-testid="clone-subscription-dialog" data-mode={mode} data-open={String(open)} />
   ),
 }));
 
@@ -111,19 +170,6 @@ vi.mock("@/components/spending-chart-loader", () => ({
       {subscriptions.length}:{defaultCurrency}:{today}:{convert("1", "USD", "CNY")}
     </div>
   ),
-}));
-
-vi.mock("@/components/upcoming-renewals", () => ({
-  UpcomingRenewals: ({
-    subscriptions,
-    today,
-  }: {
-    subscriptions: SubscriptionCollectionItem[];
-    today: string;
-  }) => {
-    mocks.upcomingRenewalsCalls.push({ count: subscriptions.length, today });
-    return <div data-testid="upcoming-renewals">{subscriptions.length}</div>;
-  },
 }));
 
 vi.mock("@/components/edit-subscription-dialog", () => ({
@@ -182,6 +228,26 @@ vi.mock("@/modules/subscriptions/application/use-subscription-crud", () => ({
     handleEditSubscription: mocks.handleEditSubscription,
     handleTogglePublicHiddenSubscription: mocks.handleTogglePublicHiddenSubscription,
     handleSaveSubscription: mocks.handleSaveSubscription,
+    cloningSubscription: null,
+    cloningCollectionItem: null,
+    cloneDialogOpen: mocks.cloneDialogOpen,
+    cloneDetailPending: false,
+    handleCloneSubscription: mocks.handleCloneSubscription,
+    handleSaveClonedSubscription: vi.fn(),
+    handleCloneDialogOpenChange: vi.fn(),
+    handleTogglePinnedSubscription: mocks.handleTogglePinnedSubscription,
+    renewingSubscription: null,
+    renewingCollectionItem: null,
+    renewDialogOpen: mocks.renewDialogOpen,
+    renewDetailPending: false,
+    renewError: null,
+    renewSubmitting: false,
+    renewRestoreFocusRef: { current: null },
+    handleRenewSubscription: mocks.handleRenewSubscription,
+    handleSubmitRenewSubscription: vi.fn(),
+    handleRefreshRenewSubscription: vi.fn(),
+    handleEditRenewSubscription: vi.fn(),
+    handleRenewDialogOpenChange: vi.fn(),
   }),
 }));
 
@@ -263,7 +329,9 @@ describe("Dashboard page loading state", () => {
     mocks.ratesLoading = false;
     mocks.ratesLocked = true;
     mocks.provider = "exchange-api";
-    mocks.upcomingRenewalsCalls = [];
+    mocks.renewDialogOpen = false;
+    mocks.cloneDialogOpen = false;
+    vi.clearAllMocks();
     mockResolvedDashboardData();
     mocks.useSubscriptionDetail.mockImplementation((id: string | null) => {
       const item = id
@@ -283,15 +351,12 @@ describe("Dashboard page loading state", () => {
     renderDashboard();
 
     expect(screen.queryByTestId("dashboard-skeleton")).not.toBeInTheDocument();
-    expect(screen.getByText("近期订阅")).toBeInTheDocument();
-    expect(screen.getByText("Codex Pro")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "即将续费/到期" })).toBeInTheDocument();
+    expect(screen.queryByText("近期订阅")).not.toBeInTheDocument();
+    expect(screen.getByTestId("subscription-card-name")).toHaveTextContent("Codex Pro");
     expect(screen.getByTestId("subscription-card-reminder")).toHaveTextContent("5");
     expect(screen.getByTestId("subscription-card-reference")).toHaveTextContent("USD");
     expect(screen.getByTestId("subscription-card-today")).toHaveTextContent("2026-06-15");
-    expect(mocks.upcomingRenewalsCalls[mocks.upcomingRenewalsCalls.length - 1]).toEqual({
-      count: 1,
-      today: "2026-06-15",
-    });
     expect(screen.getByTestId("spending-chart")).toHaveTextContent("1:CNY:2026-06-15:7");
     expect(screen.getByText("日均 ¥46.67 · 汇率加载中...")).toBeInTheDocument();
   });
@@ -326,7 +391,79 @@ describe("Dashboard page loading state", () => {
     expect(screen.getByText("添加订阅后，这里会汇总支出、续费和提醒。")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "添加第一个订阅" })).toBeInTheDocument();
     expect(screen.getByTestId("spending-chart")).toHaveTextContent("0:CNY:2026-06-15:7");
-    expect(screen.getByTestId("upcoming-renewals")).toHaveTextContent("0");
+    expect(screen.queryByTestId("virtualized-subscription-list")).not.toBeInTheDocument();
+  });
+
+  it("lists every subscription once, ordered like the list page's renewal-date sort", () => {
+    mocks.useSubscriptionAnalytics.mockReturnValue({
+      data: [
+        subscription({ id: "paused", name: "Paused", status: "paused", nextBillingDate: assertDateOnly("2026-06-16") }),
+        subscription({ id: "late", name: "Late", nextBillingDate: assertDateOnly("2026-09-01"), autoCalculateNextBillingDate: false }),
+        subscription({ id: "overdue", name: "Overdue", nextBillingDate: assertDateOnly("2026-06-10"), autoCalculateNextBillingDate: false }),
+        subscription({ id: "soon", name: "Soon", nextBillingDate: assertDateOnly("2026-06-17"), autoCalculateNextBillingDate: false }),
+        subscription({ id: "pinned", name: "Pinned", pinned: true, nextBillingDate: assertDateOnly("2026-12-01"), autoCalculateNextBillingDate: false }),
+        ...Array.from({ length: 4 }, (_, index) => subscription({
+          id: `mid-${index}`,
+          name: `Mid ${index}`,
+          nextBillingDate: assertDateOnly(`2026-07-0${index + 1}`),
+          autoCalculateNextBillingDate: false,
+        })),
+      ],
+      isPending: false,
+    });
+
+    renderDashboard();
+
+    const names = screen.getAllByTestId("subscription-card-name").map((node) => node.textContent);
+    // Pinned stays first, upcoming follows by due date, inactive (overdue/paused) last; no 6-card cap, no duplicates.
+    expect(names).toEqual(["Pinned", "Soon", "Mid 0", "Mid 1", "Mid 2", "Mid 3", "Late", "Overdue", "Paused"]);
+    expect(screen.queryByRole("button", { name: /查看全部 9 个订阅/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "查看全部 (9)" })).toHaveAttribute("href", "/subscriptions");
+  });
+
+  it("keeps only the spending chart in the sidebar", () => {
+    renderDashboard();
+
+    expect(screen.getByTestId("spending-chart").closest(".lg\\:sticky")).not.toBeNull();
+    expect(screen.queryByText("暂无未来续费或到期")).not.toBeInTheDocument();
+  });
+
+  it("wires renew, clone and pin from dashboard cards like the subscriptions page", async () => {
+    const user = userEvent.setup();
+
+    renderDashboard();
+
+    const card = screen.getByTestId("subscription-card");
+    await user.click(within(card).getByRole("button", { name: "续订 Codex Pro" }));
+    await user.click(within(card).getByRole("button", { name: "复制 Codex Pro" }));
+    await user.click(within(card).getByRole("button", { name: "置顶 Codex Pro" }));
+
+    expect(mocks.handleRenewSubscription).toHaveBeenCalledWith("codex-pro");
+    expect(mocks.handleCloneSubscription).toHaveBeenCalledWith("codex-pro");
+    expect(mocks.handleTogglePinnedSubscription).toHaveBeenCalledWith("codex-pro");
+    expect(screen.getByTestId("renew-subscription-dialog")).toHaveAttribute("data-open", "false");
+    expect(screen.getByTestId("clone-subscription-dialog")).toHaveAttribute("data-mode", "create");
+  });
+
+  it("passes the controller's dialog state to the renew and clone dialogs", () => {
+    mocks.renewDialogOpen = true;
+    mocks.cloneDialogOpen = true;
+
+    renderDashboard();
+
+    expect(screen.getByTestId("renew-subscription-dialog")).toHaveAttribute("data-open", "true");
+    expect(screen.getByTestId("clone-subscription-dialog")).toHaveAttribute("data-open", "true");
+  });
+
+  it("offers renew from the dashboard detail dialog", async () => {
+    const user = userEvent.setup();
+
+    renderDashboard();
+
+    await user.click(screen.getByRole("button", { name: "查看 Codex Pro 的详情" }));
+    await user.click(screen.getByRole("button", { name: "详情续订 Codex Pro" }));
+
+    expect(mocks.handleRenewSubscription).toHaveBeenCalledWith("codex-pro");
   });
 
   it.each([["builtin", "按内置参考汇率换算"], ["exchange-api", "实时汇率换算 (CNY)"]])("shows the actual unlocked %s rate source", (provider, expected) => {
@@ -353,7 +490,7 @@ describe("Dashboard page loading state", () => {
     expect(screen.getByText("日均 ¥46.67 · 使用 2026-08 锁定汇率")).toBeInTheDocument();
   });
 
-  it("opens subscription details from a recent subscription card", async () => {
+  it("opens subscription details from an upcoming subscription card", async () => {
     const user = userEvent.setup();
 
     renderDashboard();
@@ -363,7 +500,7 @@ describe("Dashboard page loading state", () => {
     expect(screen.getByText("Codex Pro 详情 USD 2026-06-15")).toBeInTheDocument();
   });
 
-  it("wires public visibility toggles from recent subscription cards", async () => {
+  it("wires public visibility toggles from upcoming subscription cards", async () => {
     const user = userEvent.setup();
 
     renderDashboard();

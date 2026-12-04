@@ -16,6 +16,8 @@ const CATEGORY_HEADING_ESTIMATE = 28;
 type SubscriptionGridProps = {
   subscriptions: SubscriptionCollectionItem[];
   viewMode: "grid" | "list";
+  /** Upper bound for grid columns; narrower containers such as the dashboard main column pass 2. */
+  maxColumns?: 2 | 3;
   groupByCategory: boolean;
   today: DateOnly | string;
   inheritedReminderDays: number;
@@ -43,9 +45,14 @@ function getRootScrollElement() {
   return typeof document === "undefined" ? null : document.getElementById("root");
 }
 
-function getSubscriptionColumnCount(viewMode: "grid" | "list", isTwoColumnGrid: boolean, isThreeColumnGrid: boolean) {
+function getSubscriptionColumnCount(
+  viewMode: "grid" | "list",
+  maxColumns: 2 | 3,
+  isTwoColumnGrid: boolean,
+  isThreeColumnGrid: boolean,
+) {
   if (viewMode === "list") return 1;
-  if (isThreeColumnGrid) return 3;
+  if (isThreeColumnGrid && maxColumns === 3) return 3;
   if (isTwoColumnGrid) return 2;
   return 1;
 }
@@ -53,6 +60,7 @@ function getSubscriptionColumnCount(viewMode: "grid" | "list", isTwoColumnGrid: 
 export function SubscriptionGrid({
   subscriptions,
   viewMode,
+  maxColumns = 3,
   groupByCategory,
   today,
   inheritedReminderDays,
@@ -78,7 +86,7 @@ export function SubscriptionGrid({
   const { label, t } = useI18n();
   const isTwoColumnGrid = useMediaQuery("(min-width: 640px)");
   const isThreeColumnGrid = useMediaQuery("(min-width: 1024px)");
-  const columnCount = getSubscriptionColumnCount(viewMode, isTwoColumnGrid, isThreeColumnGrid);
+  const columnCount = getSubscriptionColumnCount(viewMode, maxColumns, isTwoColumnGrid, isThreeColumnGrid);
   const rows = useMemo(() => buildSubscriptionGridRows(
     subscriptions, columnCount, groupByCategory ? categoryByValue.keys() : undefined,
   ), [subscriptions, columnCount, groupByCategory, categoryByValue]);
@@ -170,7 +178,7 @@ export function SubscriptionGrid({
       retainKeyboardFocus={groupByCategory}
       itemClassName={cn(
         "grid items-stretch gap-4",
-        viewMode === "grid" ? "sm:grid-cols-2 lg:grid-cols-3" : "grid-cols-1",
+        viewMode === "list" ? "grid-cols-1" : maxColumns === 3 ? "sm:grid-cols-2 lg:grid-cols-3" : "sm:grid-cols-2",
       )}
       testId="virtualized-subscription-list"
       renderItem={renderRow}
