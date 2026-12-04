@@ -3,9 +3,8 @@
  *
  * 展示内容：
  * - 汇总统计：月度支出/活跃订阅/即将续费/试用中
- * - 近期订阅卡片
+ * - 即将续费/到期订阅卡片（按续费日排序，展示全部订阅，每个订阅一张卡）
  * - 支出分布图（按分类/币种换算）
- * - 即将续费列表
  *
  * 架构位置：
  * - 页面只做数据 hook 装配和布局。
@@ -17,11 +16,12 @@ import type { Subscription, SubscriptionCollectionItem } from "@/types/subscript
 import { Header } from "@/components/header";
 import { dashboardStatLayout } from "@/components/dashboard-stat-layout";
 import { StatCard } from "@/components/ui/stat-card";
-import { SubscriptionCard } from "@/components/subscription-card";
+import { SubscriptionGrid } from "@/components/subscription-grid";
+import { SubscriptionDialog } from "@/components/subscription-dialog";
+import { DeferredRenewSubscriptionDialog } from "@/components/renew-subscription-dialog-loader";
 import { SubscriptionDetailDialog } from "@/components/subscription-detail-dialog";
 import { AddToCalendarDialog } from "@/components/add-to-calendar-dialog";
 import { DeferredSpendingChart } from "@/components/spending-chart-loader";
-import { UpcomingRenewals } from "@/components/upcoming-renewals";
 import { DashboardPageSkeleton } from "@/components/loading-skeleton";
 import { QueryErrorState } from "@/components/query-error-state";
 import { EditSubscriptionDialog } from "@/components/edit-subscription-dialog";
@@ -35,6 +35,7 @@ import { useCustomConfigState } from "@/contexts/CustomConfigContext";
 import { useDashboardStats } from "@/modules/subscriptions/application/use-dashboard-stats";
 import { useSubscriptionCrud } from "@/modules/subscriptions/application/use-subscription-crud";
 import { resolveSubscriptionPriceReferenceCurrency } from "@/modules/subscriptions/domain/subscription-price-reference";
+import { sortSubscriptions } from "@/modules/subscriptions/domain/subscription-filters";
 import { useI18n } from "@/i18n/I18nProvider";
 import { DEFAULT_NOTIFICATION_REMINDER_DAYS } from "@/types/subscription";
 import { useSubscriptionDetailDialog } from "@/hooks/use-subscription-detail-dialog";
@@ -100,6 +101,26 @@ export default function Index() {
     handleSaveSubscription,
     handleEditDialogOpenChange,
     handlePrefetchSubscription,
+    cloningSubscription,
+    cloningCollectionItem,
+    cloneDialogOpen,
+    cloneDetailPending,
+    handleCloneSubscription,
+    handleSaveClonedSubscription,
+    handleCloneDialogOpenChange,
+    handleTogglePinnedSubscription,
+    renewingSubscription,
+    renewingCollectionItem,
+    renewDialogOpen,
+    renewDetailPending,
+    renewError,
+    renewSubmitting,
+    renewRestoreFocusRef,
+    handleRenewSubscription,
+    handleSubmitRenewSubscription,
+    handleRefreshRenewSubscription,
+    handleEditRenewSubscription,
+    handleRenewDialogOpenChange,
   } = useSubscriptionCrud(subscriptions);
   const handleEditFromDetail = (subscription: Subscription) => {
     handleEditSubscription(subscription.id);
@@ -129,8 +150,15 @@ export default function Index() {
     );
   }
 
-  // 仪表盘只展示最近 6 个订阅（完整列表在 /subscriptions），保持首页扫描成本低。
-  const displayedSubscriptions = subscriptions.slice(0, 6);
+  // Same ordering as the list page's "renewal date" sort: pinned first, then upcoming by due date, inactive last.
+  // One card per subscription, so projected next cycles never show up as duplicates.
+  const upcomingSubscriptions = sortSubscriptions(subscriptions, {
+    sortOption: "renewal_asc",
+    today,
+    defaultCurrency,
+    convert,
+    locale,
+  });
 
   return (
     <div className="app-page bg-background">
@@ -188,15 +216,18 @@ export default function Index() {
 
         {/* 主内容网格 */}
         <div className="grid gap-8 lg:grid-cols-3">
-          {/* 订阅列表 */}
+          {/* 即将续费/到期 */}
           <div className="lg:col-span-2">
-            <div className="mb-5 flex items-center justify-between">
-              <h2 tabIndex={-1} data-subscription-list-heading="" className="text-lg font-semibold text-foreground">{t("dashboard.recentSubscriptions")}</h2>
-              <Link href="/subscriptions">
-                <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground">
-                  {t("dashboard.viewAll", { count: subscriptions.length })}
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+              <h2 tabIndex={-1} data-subscription-list-heading="" className="text-lg font-semibold text-foreground">{t("dashboard.upcomingRenewals")}</h2>
+              <div className="flex items-center gap-1">
+                <Button asChild variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground">
+                  <Link href="/calendar">{t("upcoming.viewCalendar")}</Link>
                 </Button>
-              </Link>
+                <Button asChild variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground">
+                  <Link href="/subscriptions">{t("dashboard.viewAll", { count: subscriptions.length })}</Link>
+                </Button>
+              </div>
             </div>
             {subscriptions.length === 0 ? (
               <div className="flex min-h-56 flex-col items-center justify-center rounded-lg border border-dashed border-border bg-card/50 px-4 py-10 text-center">
@@ -214,43 +245,34 @@ export default function Index() {
                 />
               </div>
             ) : (
-              <div className="grid items-stretch gap-4 sm:grid-cols-2">
-                {displayedSubscriptions.map((sub, index) => (
-                  <div key={sub.id} className="h-full animate-fade-in" style={{ animationDelay: `${index * 50}ms` }}>
-                    <SubscriptionCard
-                      subscription={sub}
-                      today={today}
-                      inheritedReminderDays={inheritedReminderDays}
-                      currencyConvert={convert}
-                      currencyRatesReady={currencyRatesReady}
-                      priceReferenceCurrency={priceReferenceCurrency}
-                      categoryByValue={categoryByValue}
-                      paymentMethodByValue={paymentMethodByValue}
-                      onEdit={handleEditSubscription}
-                      onPause={handlePauseSubscription}
-                      onDelete={handleDeleteSubscription}
-                      onTogglePublicHidden={handleTogglePublicHiddenSubscription}
-                      onViewDetails={handleViewDetails}
-                      onAddToCalendar={calendarDialog.show}
-                      onPrefetchDetails={handlePrefetchSubscription}
-                    />
-                  </div>
-                ))}
-              </div>
-            )}
-            {subscriptions.length > 6 && (
-              <div className="mt-4 text-center">
-                <Link href="/subscriptions">
-                  <Button variant="outline" className="border-border">
-                    {t("dashboard.viewAllSubscriptions", { count: subscriptions.length })}
-                  </Button>
-                </Link>
-              </div>
+              <SubscriptionGrid
+                subscriptions={upcomingSubscriptions}
+                viewMode="grid"
+                maxColumns={2}
+                groupByCategory={false}
+                today={today}
+                inheritedReminderDays={inheritedReminderDays}
+                currencyConvert={convert}
+                currencyRatesReady={currencyRatesReady}
+                priceReferenceCurrency={priceReferenceCurrency}
+                categoryByValue={categoryByValue}
+                paymentMethodByValue={paymentMethodByValue}
+                onEdit={handleEditSubscription}
+                onPause={handlePauseSubscription}
+                onDelete={handleDeleteSubscription}
+                onClone={handleCloneSubscription}
+                onTogglePinned={handleTogglePinnedSubscription}
+                onTogglePublicHidden={handleTogglePublicHiddenSubscription}
+                onRenew={handleRenewSubscription}
+                onViewDetails={handleViewDetails}
+                onAddToCalendar={calendarDialog.show}
+                onPrefetchDetails={handlePrefetchSubscription}
+              />
             )}
           </div>
 
-          {/* 侧边栏 */}
-          <div className="grid gap-6">
+          {/* 侧边栏：长列表滚动时支出分布保持可见 */}
+          <div className="grid gap-6 lg:sticky lg:top-6 lg:self-start">
             {/* 支出图表 */}
             <div className="rounded-xl border border-border bg-card p-6 shadow-card">
               <h3 className="mb-3 text-lg font-semibold text-foreground">{t("dashboard.spendingDistribution")}</h3>
@@ -260,20 +282,6 @@ export default function Index() {
                 defaultCurrency={defaultCurrency}
                 today={today}
                 convert={convert}
-              />
-            </div>
-
-            {/* 即将续费 */}
-            <div className="rounded-xl border border-border bg-card p-6 shadow-card">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-lg font-semibold text-foreground">{t("dashboard.upcomingRenewals")}</h3>
-                <Button asChild variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground">
-                  <Link href="/calendar">{t("upcoming.viewCalendar")}</Link>
-                </Button>
-              </div>
-              <UpcomingRenewals
-                subscriptions={subscriptions}
-                today={today}
               />
             </div>
           </div>
@@ -291,12 +299,37 @@ export default function Index() {
         availableTags={availableTags}
         loading={editDetailPending}
       />
+      <SubscriptionDialog
+        mode="create"
+        open={cloneDialogOpen}
+        onOpenChange={handleCloneDialogOpenChange}
+        onSubmit={handleSaveClonedSubscription}
+        initialSubscription={cloningSubscription}
+        loadingPreview={cloningCollectionItem}
+        availableTags={availableTags}
+        loading={cloneDetailPending}
+      />
+      <DeferredRenewSubscriptionDialog
+        subscription={renewingSubscription}
+        loadingPreview={renewingCollectionItem}
+        open={renewDialogOpen}
+        today={today}
+        submitting={renewSubmitting}
+        error={renewError}
+        onRefresh={handleRefreshRenewSubscription}
+        onEdit={handleEditRenewSubscription}
+        restoreFocusRef={renewRestoreFocusRef}
+        onOpenChange={handleRenewDialogOpenChange}
+        onSubmit={handleSubmitRenewSubscription}
+        loading={renewDetailPending}
+      />
       <SubscriptionDetailDialog
         open={detailDialogOpen}
         onOpenChange={handleDetailDialogOpenChange}
         subscription={selectedDetailSubscription}
         loadingPreview={selectedDetailCollectionItem}
         onEditSubscription={handleEditFromDetail}
+        onRenewSubscription={handleRenewSubscription}
         today={today}
         currencyConvert={convert}
         currencyRatesReady={currencyRatesReady}

@@ -22,21 +22,17 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { categoryBadgeStyle } from '@/lib/color';
-import { Wallet, Calendar, MoreHorizontal, CalendarClock, Bell, CreditCard, CalendarPlus, Copy, Eye, EyeOff, Gauge, Pause, Play, Pencil, Pin, PinOff, RotateCw, Trash2 } from 'lucide-react';
+import { Wallet, Calendar, MoreHorizontal, CalendarClock, Bell, CreditCard, Eye, EyeOff, Gauge, Pin } from 'lucide-react';
 import {
   daysBetweenDateOnly,
   type DateOnly,
 } from '@/lib/time/date-only';
 import { getEffectiveSubscriptionStatus } from '@/modules/subscriptions/domain/subscription-status';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { ContextMenu, ContextMenuTrigger } from '@/components/ui/context-menu';
+import { useIsMobileOverlay } from '@/components/ui/mobile-overlay';
 import { Button } from '@/components/ui/button';
-import { preloadRenewSubscriptionDialog } from '@/components/renew-subscription-dialog-loader';
+import { SubscriptionCardActionMenuContent, type SubscriptionCardActions } from '@/components/subscription-card-actions';
 import { AuthorizedImage } from '@/components/authorized-image';
 import { TruncatedTooltipText } from '@/components/ui/truncated-tooltip-text';
 import {
@@ -112,8 +108,6 @@ interface SubscriptionCardProps {
 }
 
 const DEFAULT_BADGE_COLOR = "hsl(var(--primary))";
-const CARD_ACTION_MENU_CONTENT_CLASSNAME = "pointer-events-auto w-max min-w-40";
-const CARD_ACTION_MENU_ITEM_CLASSNAME = "gap-2.5 px-2.5 py-2 text-sm whitespace-nowrap";
 
 type SubscriptionCardMetaTone = "muted" | "warning";
 
@@ -204,6 +198,8 @@ function SubscriptionCardComponent({
   const handingFocusToResume = useRef(false);
   const moreActionsRef = useRef<HTMLButtonElement>(null);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
+  // Right-click menus are a desktop affordance; touch layouts keep the "More" sheet so long-press is not hijacked.
+  const isMobileOverlay = useIsMobileOverlay();
   const daysUntilRenewal = daysBetweenDateOnly(today, subscription.nextBillingDate);
   const daysUntilTrialEnd = subscription.trialEndDate ? daysBetweenDateOnly(today, subscription.trialEndDate) : null;
   const isBuyout = isOneTimeBuyout(subscription);
@@ -368,9 +364,45 @@ function SubscriptionCardComponent({
     event.preventDefault();
     onSelect(subscription.id, !selected);
   };
+  const handleMenuCloseAutoFocus = (event: Event) => {
+    if (handingFocusToResume.current) {
+      event.preventDefault();
+      handingFocusToResume.current = false;
+    }
+  };
+  const pausableStatus = subscription.status === "active" || subscription.status === "trial" ? subscription.status : null;
+  // Event handlers shared by both menus; both restore focus to the "More" button because the card
+  // itself is not focusable outside selection mode.
+  const handleRenewAction = () => onRenew?.(subscription.id, moreActionsRef.current);
+  const handlePauseAction = () => {
+    if (!onPause || !pausableStatus) return;
+    setPausing(true);
+    void onPause(subscription.id, pausableStatus, moreActionsRef.current).finally(() => setPausing(false));
+  };
+  const handleResumeAction = () => {
+    handingFocusToResume.current = true;
+    onEdit?.(subscription.id, "resume", moreActionsRef.current);
+  };
+  const cardActions: SubscriptionCardActions = {
+    pinned: subscription.pinned,
+    publicHidden: subscription.publicHidden,
+    pausing,
+    onViewDetails: selectionMode && onViewDetails ? handleViewDetails : undefined,
+    onEdit: () => onEdit?.(subscription.id),
+    onClone: onClone ? () => onClone(subscription.id) : undefined,
+    onAddToCalendar: hasCalendarEvent && onAddToCalendar ? () => onAddToCalendar(subscription.id) : undefined,
+    onRenew: canManualRenew ? handleRenewAction : undefined,
+    onPause: onPause && pausableStatus ? handlePauseAction : undefined,
+    onResume: onEdit && subscription.status === "paused" ? handleResumeAction : undefined,
+    onTogglePinned: onTogglePinned ? () => onTogglePinned(subscription.id) : undefined,
+    onTogglePublicHidden: onTogglePublicHidden ? () => onTogglePublicHidden(subscription.id) : undefined,
+    onRequestDelete: () => setShowDeleteDialog(true),
+  };
 
   return (
     <>
+    <ContextMenu>
+    <ContextMenuTrigger asChild disabled={isMobileOverlay}>
     <div
       data-testid="subscription-card"
       role={selectionMode ? "checkbox" : undefined}
@@ -454,92 +486,7 @@ function SubscriptionCardComponent({
                   <MoreHorizontal className="h-4 w-4" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className={CARD_ACTION_MENU_CONTENT_CLASSNAME} onCloseAutoFocus={(event) => {
-                if (handingFocusToResume.current) {
-                  event.preventDefault();
-                  handingFocusToResume.current = false;
-                }
-              }}>
-                {selectionMode && onViewDetails ? (
-                  <DropdownMenuItem className={CARD_ACTION_MENU_ITEM_CLASSNAME} onClick={handleViewDetails}>
-                    <Eye className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    {t("subscription.viewDetailsMenuLabel")}
-                  </DropdownMenuItem>
-                ) : null}
-                <DropdownMenuItem className={CARD_ACTION_MENU_ITEM_CLASSNAME} onClick={() => onEdit?.(subscription.id)}>
-                  <Pencil className="h-4 w-4 shrink-0 text-muted-foreground" />
-                  {t("common.edit")}
-                </DropdownMenuItem>
-                {onClone ? (
-                  <DropdownMenuItem className={CARD_ACTION_MENU_ITEM_CLASSNAME} onClick={() => onClone(subscription.id)}>
-                    <Copy className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    {t("subscription.copy")}
-                  </DropdownMenuItem>
-                ) : null}
-                {hasCalendarEvent && onAddToCalendar ? (
-                  <DropdownMenuItem className={CARD_ACTION_MENU_ITEM_CLASSNAME} onClick={() => onAddToCalendar?.(subscription.id)}>
-                    <CalendarPlus className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    {t("subscription.addToCalendar")}
-                  </DropdownMenuItem>
-                ) : null}
-                {canManualRenew ? (
-                  <DropdownMenuItem
-                    className={CARD_ACTION_MENU_ITEM_CLASSNAME}
-                    onPointerEnter={preloadRenewSubscriptionDialog}
-                    onFocus={preloadRenewSubscriptionDialog}
-                    onTouchStart={preloadRenewSubscriptionDialog}
-                    onClick={() => onRenew?.(subscription.id, moreActionsRef.current)}
-                  >
-                    <RotateCw className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    {t("subscription.renew")}
-                  </DropdownMenuItem>
-                ) : null}
-                {onPause && (subscription.status === "active" || subscription.status === "trial") && (
-                  <DropdownMenuItem className={CARD_ACTION_MENU_ITEM_CLASSNAME} disabled={pausing} onSelect={() => {
-                    if (subscription.status !== "active" && subscription.status !== "trial") return;
-                    setPausing(true);
-                    void onPause(subscription.id, subscription.status, moreActionsRef.current).finally(() => setPausing(false));
-                  }}>
-                    <Pause className="h-4 w-4 shrink-0 text-muted-foreground" />{t("subscription.pauseTitle")}
-                  </DropdownMenuItem>
-                )}
-                {onEdit && subscription.status === "paused" && (
-                  <DropdownMenuItem className={CARD_ACTION_MENU_ITEM_CLASSNAME} onSelect={() => {
-                    handingFocusToResume.current = true;
-                    onEdit(subscription.id, "resume", moreActionsRef.current);
-                  }}>
-                    <Play className="h-4 w-4 shrink-0 text-muted-foreground" />{t("subscription.resumeMenu")}
-                  </DropdownMenuItem>
-                )}
-                {onTogglePinned ? (
-                  <DropdownMenuItem className={CARD_ACTION_MENU_ITEM_CLASSNAME} onClick={() => onTogglePinned(subscription.id)}>
-                    {subscription.pinned ? (
-                      <PinOff className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    ) : (
-                      <Pin className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    )}
-                    {subscription.pinned ? t("subscription.unpin") : t("subscription.pin")}
-                  </DropdownMenuItem>
-                ) : null}
-                {onTogglePublicHidden ? (
-                  <DropdownMenuItem className={CARD_ACTION_MENU_ITEM_CLASSNAME} onClick={() => onTogglePublicHidden(subscription.id)}>
-                    {subscription.publicHidden ? (
-                      <Eye className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    ) : (
-                      <EyeOff className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    )}
-                    {subscription.publicHidden ? t("subscription.publicShow") : t("subscription.publicHide")}
-                  </DropdownMenuItem>
-                ) : null}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onClick={() => setShowDeleteDialog(true)}
-                  className={cn(CARD_ACTION_MENU_ITEM_CLASSNAME, "text-destructive focus:bg-destructive/10 focus:text-destructive")}
-                >
-                  <Trash2 className="h-4 w-4 shrink-0" />
-                  {t("common.delete")}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
+              <SubscriptionCardActionMenuContent kind="dropdown" onCloseAutoFocus={handleMenuCloseAutoFocus} {...cardActions} />
             </DropdownMenu>
 
             <div data-testid="subscription-card-badge-flow" className="col-span-full flex flex-wrap items-center gap-x-1.5 gap-y-2 sm:gap-2">
@@ -597,6 +544,9 @@ function SubscriptionCardComponent({
         </div>
       </div>
     </div>
+    </ContextMenuTrigger>
+    <SubscriptionCardActionMenuContent kind="context" onCloseAutoFocus={handleMenuCloseAutoFocus} {...cardActions} />
+    </ContextMenu>
 
     <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
       <AlertDialogContent>

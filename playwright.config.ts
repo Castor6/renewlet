@@ -142,6 +142,7 @@ export default defineConfig({
         "**/subscription-pause.spec.ts",
         "**/subscription-renewal.spec.ts",
         "**/subscription-renewal-members.spec.ts",
+        "**/dashboard-renewal.spec.ts",
         "**/settings.spec.ts",
         "**/lunar-calendar.spec.ts",
         "**/statistics.spec.ts",
