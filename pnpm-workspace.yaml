@@ -1,5 +1,6 @@
 # Workspace 中 apps 是可部署入口，packages 只保留跨运行面共享库。
 packages:
+  - "."
   - "packages/*"
   - "apps/*"
 allowBuilds:
