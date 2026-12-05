@@ -17,6 +17,12 @@ const (
 	staticEncodingGzip   = "gzip"
 )
 
+func init() {
+	// Minimal container images (e.g. distroless) omit /etc/mime.types; register .webmanifest
+	// explicitly so identity and pre-compressed sidecars return application/manifest+json under nosniff.
+	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
+}
+
 type staticRepresentation struct {
 	filename    string
 	contentType string

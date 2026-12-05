@@ -184,7 +184,7 @@ export const SubscriptionFormFields = memo(function SubscriptionFormFields({
       <FormField id={id("name")} label={t("subscription.field.name")} error={errors.name} errorId={id("name-error")}>
         {(field) => (
           <Input
-            id={field.id} name={field.id} enterKeyHint="next"
+            id={field.id} name={id("service-name")} enterKeyHint="next"
             placeholder={t("subscription.placeholder.name")}
             value={formData.name}
             onChange={(e) => update("name", e.target.value)}

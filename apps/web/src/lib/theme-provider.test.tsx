@@ -105,4 +105,30 @@ describe("ThemeProvider local override", () => {
     expect(result.current.resolvedTheme).toBe("light");
     expect(document.documentElement).not.toHaveClass("dark");
   });
+
+  it("syncs PWA theme-color and Apple status bar meta without overwriting static favicon", () => {
+    document.head.innerHTML = [
+      '<meta name="theme-color" content="#f8fafc" />',
+      '<meta name="apple-mobile-web-app-status-bar-style" content="default" />',
+      '<link id="renewlet-favicon" rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />',
+    ].join("");
+
+    const { result } = renderHook(() => useTheme(), { wrapper });
+    const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    const statusBar = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-status-bar-style"]');
+    const favicon = document.querySelector<HTMLLinkElement>("#renewlet-favicon");
+
+    expect(themeColor?.content).toBe("#0c0e12");
+    expect(statusBar?.content).toBe("black-translucent");
+    expect(favicon?.getAttribute("href")).toBe("/favicon-32x32.png");
+
+    act(() => {
+      result.current.setTheme("light");
+    });
+
+    expect(themeColor?.content).toBe("#f8fafc");
+    expect(statusBar?.content).toBe("default");
+    expect(favicon?.getAttribute("href")).toBe("/favicon-32x32.png");
+    document.head.innerHTML = "";
+  });
 });

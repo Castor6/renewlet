@@ -6,7 +6,10 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { useManagedCurrencyOptions } from "@/hooks/use-managed-currency-options";
 import { assertDateOnly } from "@/lib/time/date-only";
 import { createSubscriptionFormState, type SubscriptionFormState } from "@/types/subscription-form";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { RenewSubscriptionScaffold } from "./renew-subscription-scaffold";
 import { SubscriptionFormFields, type SubscriptionFormErrors } from "./subscription-form-fields";
+import { SubscriptionFormScaffold } from "./subscription-form-scaffold";
 
 const config = {
   categories: [{ id: "productivity", value: "productivity", labels: { "zh-CN": "效率工具", "en-US": "Productivity" } }],
@@ -233,4 +236,44 @@ it("unmounts disabled balance fields, clears errors, and restores the same sessi
   expect(screen.getByLabelText("账户余额")).toHaveValue("0.000001");
   expect(screen.getByLabelText("余额币种")).toHaveTextContent("USD");
   expect(toggle).toHaveFocus();
+});
+
+it("disables browser autocomplete across subscription form fields and scaffolds", () => {
+  const { container } = render(
+    <SubscriptionFormScaffold
+      fields={<Harness errors={{}} formOverrides={{ balanceEnabled: true }} />}
+      actions={<button type="submit">保存</button>}
+    />,
+  );
+
+  expect(container.querySelector("form")).toHaveAttribute("autocomplete", "off");
+
+  const nameInput = document.getElementById("name");
+  expect(nameInput).toHaveAttribute("name", "service-name");
+  expect(nameInput).toHaveAttribute("autocomplete", "off");
+
+  expect(screen.getByPlaceholderText("0.00")).toHaveAttribute("autocomplete", "off");
+  expect(screen.getByLabelText("账户余额")).toHaveAttribute("autocomplete", "off");
+  expect(document.getElementById("website")).toHaveAttribute("autocomplete", "off");
+  expect(document.getElementById("notes")).toHaveAttribute("autocomplete", "off");
+  expect(document.getElementById("tags")).toHaveAttribute("autocomplete", "off");
+
+  render(
+    <Dialog open>
+      <DialogContent>
+        <RenewSubscriptionScaffold
+          heading="续订"
+          description="续订说明"
+          mode={null}
+          pricing={null}
+          schedule={null}
+          actions={<button type="submit">确认</button>}
+        />
+      </DialogContent>
+    </Dialog>,
+  );
+
+  const forms = document.querySelectorAll("form");
+  expect(forms).toHaveLength(2);
+  forms.forEach((form) => expect(form).toHaveAttribute("autocomplete", "off"));
 });

@@ -27,6 +27,7 @@ export function RenewSubscriptionScaffold({
   pricing,
   schedule,
   disabled,
+  autoComplete = "off",
   ...formProps
 }: RenewSubscriptionScaffoldProps) {
   return (
@@ -35,7 +36,7 @@ export function RenewSubscriptionScaffold({
         <DialogTitle className="min-w-0 wrap-anywhere pr-6 text-xl font-semibold">{heading}</DialogTitle>
         <DialogDescription className="sr-only">{description}</DialogDescription>
       </DialogHeader>
-      <form ref={formRef} className="h5-subscription-dialog-form overflow-hidden" {...formProps}>
+      <form ref={formRef} autoComplete={autoComplete} className="h5-subscription-dialog-form overflow-hidden" {...formProps}>
         {/* 原生 fieldset 的匿名内容盒不能可靠承担滚动裁切；独立滚动层避免日期控件越过 footer，fieldset 只拥有禁用语义。 */}
         <div
           className="h5-mobile-sheet-scroll min-w-0"

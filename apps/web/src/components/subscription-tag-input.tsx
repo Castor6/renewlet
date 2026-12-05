@@ -281,6 +281,7 @@ export function SubscriptionTagInput({
                 ref={inputRef}
                 id={field.id}
                 name={field.id}
+                autoComplete="off"
                 data-subscription-tag-pending-input=""
                 size={1}
                 value={inputValue}

@@ -20,12 +20,14 @@ export function SubscriptionFormScaffold({
   actions,
   formRef,
   fieldsDisabled = false,
+  autoComplete = "off",
   className,
   ...formProps
 }: SubscriptionFormScaffoldProps) {
   return (
     <form
       ref={formRef}
+      autoComplete={autoComplete}
       className={cn("h5-subscription-dialog-form overflow-hidden", className)}
       {...formProps}
     >
