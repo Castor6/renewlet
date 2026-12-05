@@ -54,8 +54,9 @@ export function checkRelease({ root = process.cwd(), base = "", head = "HEAD", v
     git(root, "worktree", "add", "--detach", worktree, base);
     symlinkSync(join(project, "node_modules"), join(worktree, "node_modules"), "dir");
     execFileSync(cli, ["version"], { cwd: worktree, stdio: "inherit" });
+    rmSync(join(worktree, "node_modules"));
     // Stage generated files to compare blobs and modes, including the first changelog.
-    git(worktree, "add", "-A", "--", ".", ":!node_modules");
+    git(worktree, "add", "-A");
     const expected = git(worktree, "diff", "--cached", "--no-renames", "--name-only", "-z", base).split("\0").filter(Boolean);
     assert.ok(expected.includes("package.json"), "No pending release exists on main");
     assert.deepEqual(paths.sort(), expected.sort(), "Version PR file set differs from Changesets output");
