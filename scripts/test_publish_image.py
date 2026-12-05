@@ -192,7 +192,9 @@ class PublicationTests(unittest.TestCase):
     def test_receipt_expiry_or_read_error_never_triggers_rebuild(self):
         receipt = {'target_url': 'https://github.com/Castor6/renewlet/actions/runs/12/artifacts/34',
                    'description': VERSION + ' ' + DIGEST}
-        with patch.dict(os.environ, RELEASE_COMMIT=COMMIT), patch.object(image, 'run') as build:
+        missing = subprocess.CompletedProcess([], 1, '', 'gh: Not Found (HTTP 404)')
+        with patch.dict(os.environ, RELEASE_COMMIT=COMMIT), patch.object(image, 'run') as build, \
+             patch.object(subprocess, 'run', return_value=missing):
             for responses, message in [([COMMIT, OSError('network')], 'network'),
                                        ([COMMIT, json.dumps([[{**receipt, 'context': image.RECEIPT_CONTEXT,
                                                               'creator': {'login': 'github-actions[bot]'}, 'state': 'success'}]]),
