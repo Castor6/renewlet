@@ -1,0 +1,22 @@
+name: Upgrade Smoke
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build and exercise fresh install and upgrade
+        env:
+          INITIAL_UPSTREAM_BASELINE: ${{ vars.INITIAL_UPSTREAM_BASELINE }}
+        run: ./scripts/release_smoke_test.sh

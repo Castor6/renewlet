@@ -47,7 +47,7 @@ Requirements: Docker and Docker Compose v2.
 
 ```bash
 mkdir -p renewlet && cd renewlet
-curl -fsSL https://raw.githubusercontent.com/zhiyingzzhou/renewlet/main/deploy/docker-deploy.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Castor6/renewlet/main/deploy/docker-deploy.sh | bash
 docker compose up -d
 ```
 

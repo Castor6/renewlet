@@ -4,17 +4,11 @@ import ts from "typescript";
 
 const projectSources = new Map([
   ["packages/shared/tsconfig.json", ["packages/shared/src"]],
-  ["apps/worker/tsconfig.json", ["apps/worker/src"]],
   ["apps/web/tsconfig.json", ["apps/web/src", "apps/web/vite", "apps/web/scripts", "apps/web"]],
-  ["apps/website/tsconfig.app.json", ["apps/website/src", "apps/website/tests"]],
-  ["apps/website/tsconfig.node.json", ["apps/website/scripts", "apps/website"]],
-  ["tsconfig.scripts.json", ["scripts"]],
-  ["tsconfig.playwright.json", ["e2e", "."]],
 ]);
 
 function sourceFiles(root, directory) {
-  // app/仓库根只拥有直属工具配置；递归范围由各运行面的源码目录显式定义。
-  const recursive = ![".", "apps/web", "apps/website"].includes(directory);
+  const recursive = directory !== "apps/web";
   return readdirSync(join(root, directory), { withFileTypes: true }).flatMap((entry) => {
     const name = join(directory, entry.name);
     if (entry.isDirectory()) return recursive ? sourceFiles(root, name) : [];
@@ -56,7 +50,6 @@ export function checkTypeScriptProjects(root) {
       visit(referencedFile.slice(resolve(root).length + 1));
     }
   }
-  // 根配置改成solution后，单独tsc -p会空跑；门禁必须同时保护build入口与真实源码覆盖。
   visit("tsconfig.json");
   for (const project of projectSources.keys()) {
     if (!seen.has(project)) throw new Error(`Root TypeScript solution excludes ${project}`);

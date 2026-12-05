@@ -47,7 +47,7 @@ Renewlet 是一个会在续费前提醒你的自托管订阅账本。把订阅�
 
 ```bash
 mkdir -p renewlet && cd renewlet
-curl -fsSL https://raw.githubusercontent.com/zhiyingzzhou/renewlet/main/deploy/docker-deploy.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Castor6/renewlet/main/deploy/docker-deploy.sh | bash
 docker compose up -d
 ```
 

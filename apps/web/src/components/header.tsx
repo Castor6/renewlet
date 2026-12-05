@@ -12,7 +12,6 @@
 import Link, { NavLink } from '@/components/router-link';
 import { useRouter } from '@/lib/router';
 import { LayoutDashboard, List, CalendarDays, BarChart3, Settings, Sun, Moon, LogOut } from 'lucide-react';
-import { useState } from 'react';
 import type { ReactNode } from 'react';
 import type { SubscriptionFormSubmission } from '@/types/subscription';
 import { Button } from '@/components/ui/button';
@@ -22,7 +21,6 @@ import { RenewletBrandMark } from '@/components/brand/renewlet-brand-mark';
 import { getHeaderDesktopNavLinkClass, getHeaderMobileNavLinkClass, headerLayout } from '@/components/header-layout';
 import { authClient } from '@/lib/auth-client';
 import { AddSubscriptionDialog } from '@/components/add-subscription-dialog';
-import { SystemUpdateDialog } from '@/components/system-update-dialog';
 import { useI18n } from '@/i18n/I18nProvider';
 import type { MessageKey } from '@/i18n/messages';
 import { RouteProgress } from '@/components/route-progress';
@@ -68,9 +66,6 @@ export function Header({ onAddSubscription, availableTags, subscriptionActions }
   const router = useRouter();
   const { theme, setTheme } = useTheme();
   const { t } = useI18n();
-  const { data: sessionData } = authClient.useSession();
-  const [systemDialogOpen, setSystemDialogOpen] = useState(false);
-  const isAuthenticated = Boolean(sessionData?.user);
 
   /**
    * Header 是全局快捷开关，只写本机偏好；账户级外观草稿必须从 Settings 页外观控件产生。
@@ -105,16 +100,6 @@ export function Header({ onAddSubscription, availableTags, subscriptionActions }
               >
                 <h1 className={headerLayout.brandTitle}>Renewlet</h1>
               </Link>
-              {isAuthenticated ? (
-                <SystemUpdateDialog
-                  open={systemDialogOpen}
-                  onOpenChange={setSystemDialogOpen}
-                  canManageUpdates={sessionData?.user.role === "admin"}
-                  contentAlign="start"
-                  triggerClassName="w-fit"
-                  badgeClassName="h-6 max-w-23 px-2 min-[380px]:max-w-32 sm:h-7 sm:max-w-none sm:px-2.5"
-                />
-              ) : null}
             </div>
           </div>
 

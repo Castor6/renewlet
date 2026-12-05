@@ -1,0 +1,27 @@
+{
+  "app_dir": "/opt/renewlet",
+  "compose_file": "docker-compose.yml",
+  "service_name": "web",
+  "state_dir": "/var/lib/renewlet-update",
+  "backup_dir": "/opt/backups/renewlet-update",
+  "image_repository": "registry.example.com/namespace/renewlet",
+  "image_repositories": {
+    "acr": "registry.example.com/namespace/renewlet",
+    "ghcr": "ghcr.io/castor6/renewlet"
+  },
+  "retained_image_repositories": [
+    "registry.example.com/namespace/renewlet",
+    "ghcr.io/castor6/renewlet"
+  ],
+  "ready_url": "http://127.0.0.1:3000/api/app/ready",
+  "status_url": "http://127.0.0.1:3000/api/app/status",
+  "root_url": "http://127.0.0.1:3000/",
+  "public_health_url": "https://YOUR-HOST/api/app/health",
+  "ca_file": "/etc/renewlet-update/ca.pem",
+  "backup_paths": [
+    "/etc/nginx",
+    "/etc/renewlet-update"
+  ],
+  "backup_keep_count": 3,
+  "backup_keep_days": 30
+}

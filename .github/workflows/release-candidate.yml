@@ -1,0 +1,236 @@
+name: Publish Release
+
+on:
+  pull_request:
+    branches: [main]
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      release_pr:
+        description: Merged Version Packages PR number to retry
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  # Keep unrelated closed PR runs out of the release serialization queue.
+  group: ${{ (github.event_name == 'workflow_dispatch' || (github.event.pull_request.merged == true && github.event.pull_request.head.ref == 'changeset-release/main')) && 'release-candidate' || format('release-noop-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  source:
+    permissions:
+      pull-requests: read
+    if: >-
+      github.repository == 'Castor6/renewlet' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event.pull_request.merged == true && github.event.pull_request.head.ref == 'changeset-release/main'))
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - uses: actions/github-script@v8
+        id: source
+        env:
+          RELEASE_PR: ${{ inputs.release_pr || github.event.pull_request.number }}
+        with:
+          script: |
+            if (!/^[1-9]\d*$/.test(process.env.RELEASE_PR)) throw Error('Invalid PR number');
+            const {data: pr} = await github.rest.pulls.get({...context.repo, pull_number: Number(process.env.RELEASE_PR)});
+            if (!pr.merged || pr.base.ref !== 'main' || pr.head.ref !== 'changeset-release/main' ||
+                pr.head.repo?.full_name !== context.payload.repository.full_name ||
+                !['github-actions[bot]', context.repo.owner].includes(pr.user.login) ||
+                !/^[a-f0-9]{40}$/.test(pr.merge_commit_sha)) throw Error('Expected a merged, trusted version PR');
+            core.setOutput('commit', pr.merge_commit_sha);
+  plan:
+    needs: source
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4.2.0
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Verify generated version diff
+        id: version
+        run: |
+          pnpm install --frozen-lockfile
+          RELEASE_BASE="$(git rev-parse HEAD^)" VERSION_PR=true pnpm check:release
+          version=$(node -p 'require("./package.json").version')
+          test "$version" != 0.0.0
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  candidate:
+    needs: [source, plan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+      actions: read
+      statuses: write
+    env:
+      RELEASE_COMMIT: ${{ needs.source.outputs.commit }}
+      RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+      ARTIFACT_NAME: renewlet-${{ needs.plan.outputs.version }}-${{ needs.source.outputs.commit }}-attempt-${{ github.run_attempt }}
+    outputs:
+      artifact_name: ${{ steps.artifact-name.outputs.name }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out trusted publication tools
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .publication-tools
+          sparse-checkout: scripts
+          persist-credentials: false
+      - id: artifact-name
+        run: echo "name=$ARTIFACT_NAME" >> "$GITHUB_OUTPUT"
+      - name: Set release build time
+        run: echo "BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+      - name: Install registry transport
+        run: sudo apt-get update && sudo apt-get install -y skopeo
+      - name: Restore recorded candidate or test a new image
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACR_REGISTRY: ${{ vars.ACR_REGISTRY }}
+          ACR_IMAGE: ${{ vars.ACR_IMAGE }}
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
+          INITIAL_UPSTREAM_BASELINE: ${{ vars.INITIAL_UPSTREAM_BASELINE }}
+        run: python3 .publication-tools/scripts/publish-image.py prepare
+      - uses: pnpm/action-setup@v4.2.0
+        if: steps.image.outputs.restored == 'false'
+      - uses: actions/setup-node@v7.0.0
+        if: steps.image.outputs.restored == 'false'
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - uses: actions/setup-go@v7.0.0
+        if: steps.image.outputs.restored == 'false'
+        with:
+          go-version-file: apps/docker-server/go.mod
+          cache-dependency-path: apps/docker-server/go.sum
+      - name: Build versioned Linux binaries with embedded web assets
+        if: steps.image.outputs.restored == 'false'
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:client
+          pnpm --filter @renewlet/client build:docker-sidecars
+          pnpm sync:static
+          flags="-s -w -X main.Version=$RELEASE_VERSION -X main.Commit=$RELEASE_COMMIT -X main.BuildTime=$BUILD_TIME -X main.BuildType=release"
+          for arch in amd64 arm64; do
+            GOARCH="$arch" go build -C apps/docker-server -trimpath -ldflags "$flags" -o "../../build/candidate/renewlet-linux-$arch" ./cmd/renewlet
+          done
+          cp CHANGELOG.md LICENSE build/candidate/
+          cd build/candidate
+          jq -n --arg version "$RELEASE_VERSION" --arg commit "$RELEASE_COMMIT" \
+            '{version: $version, tag: ("castor-v" + $version), commit: $commit}' > release.json
+          sha256sum renewlet-linux-amd64 renewlet-linux-arm64 CHANGELOG.md LICENSE release.json > SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        id: candidate-artifact
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: build/candidate/
+          compression-level: 0
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Record durable candidate receipt before any registry upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_ARTIFACT_ID: ${{ steps.candidate-artifact.outputs.artifact-id }}
+        run: python3 .publication-tools/scripts/publish-image.py receipt
+
+  registry:
+    needs: candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [acr, ghcr]
+    steps:
+      - name: Check out trusted publication tools
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .publication-tools
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/download-artifact@v6
+        with:
+          name: ${{ needs.candidate.outputs.artifact_name }}
+          path: build/candidate/
+      - name: Install registry transport
+        run: sudo apt-get update && sudo apt-get install -y skopeo
+      - name: Publish this channel independently
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACR_REGISTRY: ${{ vars.ACR_REGISTRY }}
+          ACR_IMAGE: ${{ vars.ACR_IMAGE }}
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
+          CHANNEL: ${{ matrix.channel }}
+        run: python3 .publication-tools/scripts/publish-image.py publish --channel "$CHANNEL"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: published-${{ needs.candidate.outputs.artifact_name }}-${{ matrix.channel }}
+          overwrite: true
+          path: build/result/
+          if-no-files-found: error
+          retention-days: 30
+
+  github-release:
+    needs: [source, candidate, registry]
+    if: always() && needs.candidate.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Check out trusted publication tools
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .publication-tools
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/download-artifact@v6
+        with:
+          name: ${{ needs.candidate.outputs.artifact_name }}
+          path: build/candidate/
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: published-${{ needs.candidate.outputs.artifact_name }}-*
+          path: build/published/
+      - name: Require at least one successful channel
+        run: python3 .publication-tools/scripts/publication-summary.py
+      - name: Publish verified GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ needs.source.outputs.commit }}
+        run: python3 .publication-tools/scripts/publish-github-release.py

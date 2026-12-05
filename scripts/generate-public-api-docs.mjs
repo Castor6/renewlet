@@ -22,7 +22,6 @@ const checkMode = process.argv.includes("--check");
 const openApiPath = path.join(rootDir, "docs/public-api.openapi.json");
 const markdownPath = path.join(rootDir, "docs/public-api.md");
 const goRoutesPath = path.join(rootDir, "apps/docker-server/cmd/renewlet/routes.go");
-const workerRoutesPath = path.join(rootDir, "apps/worker/src/index.ts");
 const publicApiTag = "Public API";
 const publicApiMoneyPropertyNames = new Set(["price", "balance", "customAmount"]);
 const publicApiDateOnlyPropertyNames = new Set(["joinedDate"]);
@@ -224,21 +223,10 @@ function routeKey(endpoint) {
   return `${endpoint.method.toUpperCase()} ${endpoint.path}`;
 }
 
-function normalizeWorkerPublicPath(value) {
-  return `/api/public${value}`.replace(/:([A-Za-z0-9_]+)/g, "{$1}");
-}
-
 function discoverGoPublicApiRoutes() {
   const source = fs.readFileSync(goRoutesPath, "utf8");
   return [...source.matchAll(/api\.([A-Z]+)\("([^"]+)"/g)]
     .map((match) => `${match[1]} ${match[2]}`)
-    .filter((entry) => entry.includes(" /api/public/v1/") || entry.endsWith(" /api/public/v1/me"));
-}
-
-function discoverWorkerPublicApiRoutes() {
-  const source = fs.readFileSync(workerRoutesPath, "utf8");
-  return [...source.matchAll(/defineRoute\(publicRoutes,\s*"([^"]+)"\s*,\s*\{\s*([A-Z]+)/g)]
-    .map((match) => `${match[2]} ${normalizeWorkerPublicPath(match[1])}`)
     .filter((entry) => entry.includes(" /api/public/v1/") || entry.endsWith(" /api/public/v1/me"));
 }
 
@@ -257,9 +245,8 @@ function compareRouteSets(label, actual) {
 }
 
 function checkRuntimeRoutes() {
-  // Go 与 Worker 都能注册 Public API route；生成器必须同时看两边，不能让某个运行面悄悄成为唯一事实源。
+  // Compare Go Public API route registrations against the shared docs registry.
   compareRouteSets("Go", discoverGoPublicApiRoutes());
-  compareRouteSets("Worker", discoverWorkerPublicApiRoutes());
 }
 
 function stableJson(value) {

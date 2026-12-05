@@ -1,6 +1,6 @@
 services:
   web:
-    image: ${RENEWLET_IMAGE:-zhiyingzzhou/renewlet:latest}
+    image: ${RENEWLET_IMAGE:-ghcr.io/castor6/renewlet:stable}
     environment:
       # env.example 是部署变量说明真相来源；这里仅把 Docker 环境传入 Go/PocketBase 运行面。
       GOMEMLIMIT: ${GOMEMLIMIT:-128MiB}
@@ -33,8 +33,8 @@ services:
       # 绑定挂载便于一键部署用户直接备份 ./data；不要在升级时删除这个目录。
       - ./data:/pb_data
     ports:
-      # 反向代理部署可把 PORT 改到内网端口，容器内服务仍固定为 3000。
-      - "${PORT:-3000}:3000"
+      # Bind to loopback by default so reverse proxies enforce maintenance gates; set BIND_HOST=0.0.0.0 for LAN exposure.
+      - "${BIND_HOST:-127.0.0.1}:${PORT:-3000}:3000"
     healthcheck:
       test: [ "CMD", "/renewlet", "healthcheck" ]
       interval: 30s

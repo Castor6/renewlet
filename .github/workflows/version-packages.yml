@@ -1,9 +1,10 @@
 name: Version Packages
 
 on:
-  push:
-    branches:
-      - main
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -17,19 +18,23 @@ jobs:
   version:
     if: >-
       github.repository == 'Castor6/renewlet' &&
-      github.ref == 'refs/heads/main'
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: write
     steps:
-      - name: Ignore runs for an older main commit
+      - name: Ignore checks for an older main commit
         id: current
         uses: actions/github-script@v8
         with:
           script: |
             const {data} = await github.rest.repos.getBranch({...context.repo, branch: 'main'});
-            core.setOutput('run', data.commit.sha === context.sha);
+            const expected = context.payload.workflow_run?.head_sha ?? context.sha;
+            core.setOutput('run', data.commit.sha === expected);
             core.setOutput('sha', data.commit.sha);
       - uses: actions/checkout@v7.0.1
         if: steps.current.outputs.run == 'true'
@@ -37,17 +42,19 @@ jobs:
           ref: ${{ steps.current.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - uses: pnpm/action-setup@v4.2.0
+        if: steps.current.outputs.run == 'true'
       - uses: actions/setup-node@v7.0.0
         if: steps.current.outputs.run == 'true'
         with:
-          node-version: "24.19.0"
-      - name: Enable Corepack
-        if: steps.current.outputs.run == 'true'
-        run: corepack enable
-      - name: Install dependencies
-        if: steps.current.outputs.run == 'true'
-        run: pnpm install --frozen-lockfile --ignore-scripts --filter .
-      - uses: changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d # v1.9.0
+          node-version-file: .node-version
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - if: steps.current.outputs.run == 'true'
+        run: pnpm install --frozen-lockfile
+      - if: steps.current.outputs.run == 'true'
+        run: pnpm check:release
+      - uses: changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d
         if: steps.current.outputs.run == 'true'
         id: changesets
         with:
@@ -58,11 +65,12 @@ jobs:
           title: Version Packages
           commit: "chore: version packages"
           createGithubReleases: false
-      - name: Describe the personal version PR
+      - name: Describe the personal version and CI authorization
         if: steps.changesets.outputs.pullRequestNumber != ''
         uses: actions/github-script@v8
         env:
           VERSION_PR_NUMBER: ${{ steps.changesets.outputs.pullRequestNumber }}
+          HAS_RELEASE_TOKEN: ${{ secrets.CHANGESETS_TOKEN != '' }}
         with:
           script: |
             const {data: pr} = await github.rest.pulls.get({...context.repo, pull_number: Number(process.env.VERSION_PR_NUMBER)});
@@ -72,8 +80,14 @@ jobs:
             }
             const notes = pr.body?.split('# Releases\n')[1] ?? pr.body?.split('## 本次版本\n')[1] ?? '详见 CHANGELOG.md。';
             const body = [
-              '此 PR 汇总 `main` 中尚未发布的改动；后续合入新的 changeset 会继续更新同一个 PR。',
-              '合并此 PR 只会更新根目录 `package.json` 版本号与 `CHANGELOG.md`，并清理已消费的 `.changeset/*.md`（自动构建与部署流水线尚未启用）。',
+              '此 PR 汇总 main 中尚未发布的 Renewlet 改动。后续 changeset 会继续更新此 PR。',
+              '合并后会验证全新安装和升级，向 GHCR、ACR 发布同一镜像，并在至少一个渠道成功后发布 GitHub Release。',
+              process.env.HAS_RELEASE_TOKEN === 'true'
+                ? 'CI 会自动运行，validate 通过后可审阅合并。'
+                : '尚未配置 CHANGESETS_TOKEN：需要先在 GitHub 批准此 PR 的工作流，validate 通过后可审阅合并。',
               '## 本次版本\n' + notes,
             ].join('\n\n');
             await github.rest.pulls.update({...context.repo, pull_number: pr.number, body});
+            if (process.env.HAS_RELEASE_TOKEN !== 'true') {
+              core.warning('Configure a repository-scoped CHANGESETS_TOKEN to run version PR checks without manual workflow approval.');
+            }
