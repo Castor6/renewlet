@@ -14,22 +14,12 @@ import SetupPage from "./setup";
 const mocks = vi.hoisted(() => ({
   useAppStatus: vi.fn(),
   useSession: vi.fn(),
-  useSystemVersion: vi.fn(),
-  useSystemUpdate: vi.fn(),
-  useSystemUpdateStatus: vi.fn(),
-  useSystemRestart: vi.fn(),
 }));
 
 vi.mock("@/hooks/use-app-status", () => ({ useAppStatus: mocks.useAppStatus }));
 vi.mock("@/lib/api-client", () => ({ apiFetch: vi.fn() }));
 vi.mock("@/lib/report-client-error", () => ({ reportClientError: vi.fn() }));
 vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: mocks.useSession, signOut: vi.fn() } }));
-vi.mock("@/hooks/use-system-version", () => ({
-  useSystemVersion: mocks.useSystemVersion,
-  useSystemUpdate: mocks.useSystemUpdate,
-  useSystemUpdateStatus: mocks.useSystemUpdateStatus,
-  useSystemRestart: mocks.useSystemRestart,
-}));
 vi.mock("@/lib/theme-provider", () => ({ useTheme: () => ({ theme: "dark", setTheme: vi.fn() }) }));
 vi.mock("@/lib/theme-storage", () => ({ writeAppearancePendingToStorage: vi.fn() }));
 
@@ -84,10 +74,6 @@ beforeEach(() => {
     },
     isPending: false,
   });
-  mocks.useSystemVersion.mockReturnValue({ data: undefined, isPending: false, isError: false, isFetching: false, refetch: vi.fn() });
-  mocks.useSystemUpdate.mockReturnValue({ isPending: false, isSuccess: false, mutateAsync: vi.fn(), reset: vi.fn(), data: undefined });
-  mocks.useSystemUpdateStatus.mockReturnValue({ data: { operation: null } });
-  mocks.useSystemRestart.mockReturnValue({ isPending: false, mutateAsync: vi.fn(), reset: vi.fn() });
 });
 
 describe("Russian UI pages", () => {

@@ -11,8 +11,6 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/web/package.json apps/web/package.json
 COPY packages/shared/package.json packages/shared/package.json
 COPY apps/docker-server/package.json apps/docker-server/package.json
-# workspace 已纳入独立官网；这里只复制 manifest 让 frozen lockfile 可解析，产品镜像仍只构建 web/docker-server。
-COPY apps/website/package.json apps/website/package.json
 RUN pnpm install --frozen-lockfile
 
 FROM client-deps AS client-builder
@@ -54,17 +52,14 @@ ARG BUILD_TIME=dev
 
 LABEL org.opencontainers.image.title="Renewlet" \
   org.opencontainers.image.description="Self-hosted subscription ledger and renewal reminders" \
-  org.opencontainers.image.source="https://github.com/zhiyingzzhou/renewlet" \
+  org.opencontainers.image.source="https://github.com/Castor6/renewlet" \
   org.opencontainers.image.version="${VERSION}" \
   org.opencontainers.image.revision="${COMMIT}" \
   org.opencontainers.image.created="${BUILD_TIME}" \
   org.opencontainers.image.licenses="MIT"
 
-# GOMEMLIMIT 给小内存 VPS 留余量；自更新变量固定真实二进制和备份目录，不能指向 /renewlet symlink。
-ENV GOMEMLIMIT=128MiB \
-  RENEWLET_SELF_UPDATE_ENABLED=true \
-  RENEWLET_SELF_UPDATE_BINARY=/opt/renewlet/current/renewlet \
-  RENEWLET_SELF_UPDATE_BACKUP_DIR=/opt/renewlet/backups
+# GOMEMLIMIT leaves headroom on small-memory VPS instances.
+ENV GOMEMLIMIT=128MiB
 
 # Distroless static 已提供 CA 与 tzdata；/renewlet 由 container-init 创建，避免 BuildKit COPY 解引用源 symlink。
 COPY --from=server-builder --chown=1000:1000 /out/renewlet /opt/renewlet/current/renewlet

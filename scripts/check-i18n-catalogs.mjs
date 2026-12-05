@@ -23,7 +23,6 @@ const descriptorDir = path.join(clientDir, "src/i18n/descriptors");
 const distAssetsDir = path.join(clientDir, "dist/assets");
 const serverI18nSourceDir = path.join(rootDir, "packages/shared/data/server-i18n");
 const goServerDir = path.join(rootDir, "apps/docker-server/cmd/renewlet");
-const cloudflareSrcDir = path.join(rootDir, "apps/worker/src");
 const serverI18nGenerator = path.join(rootDir, "scripts/generate-server-i18n.mjs");
 const clientI18nGenerator = path.join(rootDir, "scripts/generate-i18n-artifacts.mjs");
 const sourceRoot = path.join(clientDir, "src");
@@ -303,10 +302,7 @@ for (const filePath of sourceFiles) {
   }
 }
 
-const serverSourceFiles = [
-  ...walkAllFiles(goServerDir, [], { skipDirs: new Set(["i18n", "templates"]) }).filter((filePath) => /\.(go)$/.test(filePath)),
-  ...walkAllFiles(cloudflareSrcDir).filter((filePath) => /\.ts$/.test(filePath) && !filePath.endsWith("server-i18n-catalog.ts")),
-];
+const serverSourceFiles = walkAllFiles(goServerDir, [], { skipDirs: new Set(["i18n", "templates"]) }).filter((filePath) => /\.(go)$/.test(filePath));
 const legacyDualTextPattern = /\btr\s*\(/;
 const serverLocaleBranchPattern = /\b(?:locale|settings\.localePreference|requestLocale\([^)]*\))\s*!?={2,3}\s*["'](?:zh-CN|en-US)["']\s*\?\s*(`(?:[^`\\]|\\[\s\S])*`|"[^"\n]*"|'[^'\n]*')\s*:\s*(`(?:[^`\\]|\\[\s\S])*`|"[^"\n]*"|'[^'\n]*')/g;
 const acceptLanguageIncludesPattern = /accept-language[\s\S]{0,160}\.includes\(\s*["'](?:en|zh)/i;

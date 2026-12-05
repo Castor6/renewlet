@@ -25,12 +25,10 @@ wrangler.maintenance.generated.jsonc
 **/pb_data*/
 **/internal/static/public/*
 !**/internal/static/public/.gitkeep
-/playwright-report/
-/test-results/
-/e2e/.auth/
-# 官网视觉截图只作为本地人工基线，默认测试不再要求提交二进制 golden。
-/apps/website/tests/__screenshots__/
+/build/
 /tmp/
+__pycache__/
+*.py[cod]
 
 # Editor directories and files
 .vscode/*

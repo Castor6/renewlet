@@ -309,3 +309,9 @@ func assertTransportUsesEnvironmentProxy(t *testing.T, transport *http.Transport
 		t.Fatal("expected transport proxy to use http.ProxyFromEnvironment")
 	}
 }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return fn(request)
+}

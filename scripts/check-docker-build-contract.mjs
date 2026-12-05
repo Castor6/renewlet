@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
-// Web workspace 拥有自身构建守卫，三个镜像 workflow 共用根 Dockerfile，runner 只接收运行产物。
+// Guards Dockerfile builder ownership, distroless runner isolation, security scan contract, and bundle budgets.
 
 const CLIENT_CHECK_SCRIPTS = [
   "scripts/check-client-csp.mjs",
@@ -11,18 +11,12 @@ const DOCKER_SIDECAR_SCRIPT = "node scripts/generate-static-sidecars.mjs";
 const BUNDLE_BUDGET_VALUES = ["400000", "344000"];
 const DISTROLESS_RUNTIME = "gcr.io/distroless/static-debian13@sha256:9197324ba51d9cd071af8505989365c006adf9d6d2067eada25aef00abbb5278";
 const GRYPE_ACTION_COMMIT = "27805bf3b4e84b4a5c980df22ed233c00390a439";
-const IMAGE_WORKFLOWS = [
-  ".github/workflows/build-smoke.yml",
-  ".github/workflows/security-scan.yml",
-  ".github/workflows/release-publish.yml",
-];
 
 function readRepoFile(repoRoot, relativePath) {
   return readFileSync(join(repoRoot, relativePath), "utf8");
 }
 
 function dockerStage(dockerfile, stageName) {
-  // 规则只审计目标 stage 到下一个 FROM，防止其他 builder 的 COPY/RUN 偶然满足或污染断言。
   const lines = dockerfile.split(/\r?\n/);
   const stagePattern = new RegExp(
     `^FROM(?:\\s+--platform=\\S+)?\\s+\\S+\\s+AS\\s+${stageName}\\s*$`,
@@ -58,7 +52,6 @@ function checkClientBuildScripts(repoRoot, buildCommand) {
     }
   }
 
-  // Docker 复制的是 workspace 所有权边界；build 可扩展新守卫，但不能再次依赖容器外的根脚本清单。
   for (const scriptPath of scriptPaths) {
     const absolutePath = resolve(webRoot, scriptPath);
     const workspaceRelativePath = relative(webRoot, absolutePath);
@@ -76,17 +69,15 @@ function checkClientBuildScripts(repoRoot, buildCommand) {
   }
 }
 
-function checkImageWorkflow(repoRoot, relativePath) {
-  const workflow = readRepoFile(repoRoot, relativePath);
-  const lines = workflow.split(/\r?\n/);
-  // 必须逐个限定 action step；全文件碰巧出现一次根 Dockerfile 不能替另一个分叉构建提供保证。
+function checkSecurityScanWorkflow(repoRoot) {
+  const securityScan = readRepoFile(repoRoot, ".github/workflows/security-scan.yml");
+  const lines = securityScan.split(/\r?\n/);
   const actionIndexes = lines.flatMap((line, index) =>
     /uses:\s*docker\/build-push-action@\S+/.test(line) ? [index] : [],
   );
   if (actionIndexes.length === 0) {
-    throw new Error(`${relativePath} must keep a docker/build-push-action step.`);
+    throw new Error(".github/workflows/security-scan.yml must keep a docker/build-push-action step.");
   }
-
   for (const actionIndex of actionIndexes) {
     const actionLine = lines[actionIndex];
     const actionIndent = /^\s*/.exec(actionLine)?.[0].length ?? 0;
@@ -101,29 +92,10 @@ function checkImageWorkflow(repoRoot, relativePath) {
     }
     const step = lines.slice(actionIndex, stepEnd).join("\n");
     if (!/^\s*context:\s*\.\s*$/m.test(step) || !/^\s*file:\s*\.\/Dockerfile\s*$/m.test(step)) {
-      throw new Error(`${relativePath} must build the shared root Dockerfile.`);
-    }
-  }
-}
-
-function checkWorkflowRuntimeSmoke(repoRoot) {
-  // 构建成功不足以证明 runner 可用；workflow 还必须加载同一镜像并执行容器内真实 healthcheck。
-  const buildSmoke = readRepoFile(repoRoot, ".github/workflows/build-smoke.yml");
-  for (const snippet of [
-    "load: true",
-    "docker run --rm renewlet:smoke --version",
-    "docker run --rm --entrypoint /docker-entrypoint.sh renewlet:smoke --version",
-    "docker run --detach --entrypoint /docker-entrypoint.sh renewlet:smoke serve --http=0.0.0.0:3000 --dir=/pb_data --encryptionEnv=PB_ENCRYPTION_KEY",
-    "docker run --detach renewlet:smoke",
-    'docker exec "$container_id" /renewlet healthcheck',
-    "trap cleanup EXIT",
-  ]) {
-    if (!buildSmoke.includes(snippet)) {
-      throw new Error(`Build Smoke must keep the loaded-image runtime probe: ${snippet}`);
+      throw new Error(".github/workflows/security-scan.yml must build the shared root Dockerfile.");
     }
   }
 
-  const securityScan = readRepoFile(repoRoot, ".github/workflows/security-scan.yml");
   const imageScanIndex = securityScan.indexOf("  image-scan:");
   if (imageScanIndex < 0) {
     throw new Error("Security Scan must keep the image-scan job.");
@@ -135,7 +107,6 @@ function checkWorkflowRuntimeSmoke(repoRoot) {
     }
   }
 
-  // 镜像门禁的扫描器必须来自 Anchore 官方固定 commit；手写下载会把 CDN、checksum 和版本选择重新散落到 workflow。
   const grypeAction = `anchore/scan-action/download-grype@${GRYPE_ACTION_COMMIT}`;
   if (!securityScan.includes(`uses: ${grypeAction}`)) {
     throw new Error(`Security Scan must use the pinned Anchore Grype downloader: ${grypeAction}`);
@@ -150,7 +121,7 @@ function checkWorkflowRuntimeSmoke(repoRoot) {
   }
 }
 
-/** 同时校验 builder 输入所有权、最终镜像隔离、运行态 smoke 与前端资源预算门禁。 */
+/** Verifies builder ownership boundaries, distroless runner isolation, smoke workflow hooks, and bundle budgets. */
 export function checkDockerBuildContract(repoRoot) {
   const dockerfile = readRepoFile(repoRoot, "Dockerfile");
   const rootPackage = JSON.parse(readRepoFile(repoRoot, "package.json"));
@@ -216,6 +187,7 @@ export function checkDockerBuildContract(repoRoot) {
     { pattern: /\b(?:apk|apt-get|apt|dnf|yum)\b/i, label: "package managers" },
     { pattern: /\/bin\/(?:ba)?sh/i, label: "shell entrypoints" },
     { pattern: /^\s*USER\s+/im, label: "a USER override that bypasses root volume initialization" },
+    { pattern: /RENEWLET_SELF_UPDATE_/, label: "removed in-app self-update environment variables" },
   ]) {
     if (forbidden.pattern.test(runner)) {
       throw new Error(`Docker distroless runner must not contain ${forbidden.label}.`);
@@ -237,22 +209,28 @@ export function checkDockerBuildContract(repoRoot) {
   if (runnerCopies.some((line) => /\s\/renewlet\s*$/.test(line))) {
     throw new Error("Docker runner must let container-init own the stable /renewlet symlink.");
   }
-  // 多阶段构建只允许编译产物跨入 runner，源码或 Node 工具泄漏会同时放大镜像和供应链边界。
   for (const line of runnerCopies) {
     if (/client-builder|node_modules|apps\/web|packages\/shared|scripts\/|deploy\//.test(line)) {
       throw new Error(`Docker runner must not receive build-time files: ${line.trim()}`);
     }
   }
 
-  for (const workflow of IMAGE_WORKFLOWS) {
-    checkImageWorkflow(repoRoot, workflow);
+  checkSecurityScanWorkflow(repoRoot);
+
+  const upgradeSmoke = readRepoFile(repoRoot, ".github/workflows/upgrade-smoke.yml");
+  if (!upgradeSmoke.includes("./scripts/release_smoke_test.sh")) {
+    throw new Error("Upgrade Smoke must run ./scripts/release_smoke_test.sh.");
   }
-  checkWorkflowRuntimeSmoke(repoRoot);
+
+  const releaseCandidate = readRepoFile(repoRoot, ".github/workflows/release-candidate.yml");
+  if (!releaseCandidate.includes("publish-image.py prepare")) {
+    throw new Error("Publish Release must prepare an immutable image via publish-image.py prepare.");
+  }
 
   const ci = readRepoFile(repoRoot, ".github/workflows/ci.yml");
-  for (const snippet of ["run: pnpm check:i18n", "run: pnpm build:all", "run: pnpm check:route-parity", "run: pnpm test:perf"]) {
+  for (const snippet of ["pnpm check:i18n", "node scripts/ci.mjs gate"]) {
     if (!ci.includes(snippet)) {
-      throw new Error(`CI must keep resource/contract gate: ${snippet}`);
+      throw new Error(`CI must keep required gate: ${snippet}`);
     }
   }
 

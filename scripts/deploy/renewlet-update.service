@@ -1,0 +1,13 @@
+[Unit]
+Description=Update Renewlet from the tested release channel
+After=network-online.target docker.service nginx.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/renewlet-update/renewlet-update.py
+TimeoutStartSec=30min
+UMask=0077
+StandardOutput=journal
+StandardError=journal

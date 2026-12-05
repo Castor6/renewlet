@@ -4,7 +4,7 @@
 # 可覆盖变量：RENEWLET_RAW_BASE、RENEWLET_COMPOSE_FILE、RENEWLET_ENV_FILE、RENEWLET_DATA_DIR。
 set -euo pipefail
 
-RAW_BASE="${RENEWLET_RAW_BASE:-https://raw.githubusercontent.com/zhiyingzzhou/renewlet/main/deploy}"
+RAW_BASE="${RENEWLET_RAW_BASE:-https://raw.githubusercontent.com/Castor6/renewlet/main/deploy}"
 COMPOSE_FILE="${RENEWLET_COMPOSE_FILE:-docker-compose.yml}"
 ENV_FILE="${RENEWLET_ENV_FILE:-.env}"
 DATA_DIR="${RENEWLET_DATA_DIR:-data}"
@@ -88,21 +88,36 @@ ensure_env_value() {
   local key="$1"
   local value="$2"
   local current_value=""
-  local escaped_value
-
-  # sed replacement 中 / 和 & 有特殊含义，写入 secret 前必须转义，避免生成的 .env 被截断或重复匹配文本。
-  escaped_value=$(printf '%s' "$value" | sed 's/[\/&]/\\&/g')
+  local temp_file=""
+  local line=""
+  local replaced="0"
 
   if grep -Eq "^${key}=" "$ENV_FILE"; then
     current_value=$(grep -E "^${key}=" "$ENV_FILE" | tail -n 1 | cut -d= -f2-)
     current_value=$(printf '%s' "$current_value" | sed -E "s/^['\"]//; s/['\"]$//")
 
     if [ -z "$current_value" ]; then
-      sed -i.bak "s/^${key}=.*/${key}=\"${escaped_value}\"/" "$ENV_FILE"
-      rm -f "${ENV_FILE}.bak"
+      # Rewrite with shell builtins and an atomic 0600 temp file so secrets never appear in process argv.
+      temp_file="$(umask 077 && mktemp "${ENV_FILE}.tmp.XXXXXX")"
+      while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+          "${key}="*)
+            printf '%s="%s"\n' "$key" "$value" >>"$temp_file"
+            replaced="1"
+            ;;
+          *)
+            printf '%s\n' "$line" >>"$temp_file"
+            ;;
+        esac
+      done <"$ENV_FILE"
+      if [ "$replaced" = "0" ]; then
+        printf '%s="%s"\n' "$key" "$value" >>"$temp_file"
+      fi
+      chmod 600 "$temp_file" 2>/dev/null || true
+      mv "$temp_file" "$ENV_FILE"
       log "Generated ${key}"
     else
-      # 已有非空 secret 永不覆盖，避免重新部署时无意轮换 PB 加密 key 或 Cron token。
+      # Never overwrite an existing non-empty secret.
       log "Keeping existing ${key}"
     fi
   else

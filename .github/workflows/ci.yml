@@ -1,0 +1,164 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      frontend: ${{ steps.plan.outputs.frontend }}
+      backend: ${{ steps.plan.outputs.backend }}
+      upgrade: ${{ steps.plan.outputs.upgrade }}
+      workflow: ${{ steps.plan.outputs.workflow }}
+      base: ${{ steps.plan.outputs.base }}
+      head: ${{ steps.plan.outputs.head }}
+      version_pr: ${{ steps.plan.outputs.version_pr }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version-file: .node-version
+      - id: plan
+        run: node scripts/ci.mjs
+
+  infrastructure:
+    needs: changes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.changes.outputs.head }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4.2.0
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Validate repository contracts
+        run: |
+          pnpm check:file-lines
+          pnpm check:deploy
+          pnpm check:public-api-docs
+          pnpm check:media-resolver-config
+          pnpm check:ai-recognition-prompt
+          pnpm check:built-in-config-labels
+          pnpm check:server-i18n
+      - name: Test deployment failure and recovery behavior
+        run: |
+          python3 -m unittest discover -s scripts/deploy -p 'test_*.py'
+          python3 -m unittest discover -s scripts -p 'test_publish*.py'
+      - name: Check release notes and version ownership
+        run: pnpm check:release
+        env:
+          RELEASE_BASE: ${{ needs.changes.outputs.base }}
+          RELEASE_HEAD: ${{ needs.changes.outputs.head }}
+          VERSION_PR: ${{ needs.changes.outputs.version_pr }}
+      - name: Check whitespace and local script syntax
+        env:
+          DIFF_BASE: ${{ needs.changes.outputs.base }}
+          DIFF_HEAD: ${{ needs.changes.outputs.head }}
+        run: |
+          if [ -n "$DIFF_BASE" ]; then
+            git diff --check "$DIFF_BASE" "$DIFF_HEAD"
+          fi
+          for script in scripts/release_smoke_test.sh deploy/docker-deploy.sh scripts/install-git-hooks.sh; do
+            bash -n "$script"
+          done
+          python3 -c 'import ast; from pathlib import Path; [ast.parse(p.read_text(), filename=str(p)) for d in ("scripts", "scripts/deploy") for p in Path(d).glob("*.py")]'
+      - uses: actions/setup-go@v7.0.0
+        if: needs.changes.outputs.workflow == 'true'
+        with:
+          go-version-file: apps/docker-server/go.mod
+          cache-dependency-path: apps/docker-server/go.sum
+      - name: Validate workflow syntax
+        if: needs.changes.outputs.workflow == 'true'
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck=""
+
+  frontend:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4.2.0
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          pnpm lint
+          pnpm check:i18n
+          pnpm exec tsc --build --stopBuildOnErrors
+          pnpm --filter @renewlet/shared test:run
+          pnpm --filter @renewlet/client test:run
+          pnpm --filter @renewlet/shared test:perf
+          pnpm --filter @renewlet/client test:perf
+          pnpm build:client
+
+  backend:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4.2.0
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - uses: actions/setup-go@v7.0.0
+        with:
+          go-version-file: apps/docker-server/go.mod
+          cache-dependency-path: apps/docker-server/go.sum
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          pnpm --filter @renewlet/server typecheck
+          pnpm --filter @renewlet/server test
+          pnpm --filter @renewlet/server test:perf
+          pnpm build:docker
+
+  upgrade:
+    needs: changes
+    if: needs.changes.outputs.upgrade == 'true'
+    uses: ./.github/workflows/upgrade-smoke.yml
+
+  validate:
+    name: validate
+    if: always()
+    needs: [changes, infrastructure, frontend, backend, upgrade]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version-file: .node-version
+      - run: node scripts/ci.mjs gate
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}

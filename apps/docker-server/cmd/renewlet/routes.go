@@ -232,46 +232,6 @@ func registerRoutes(app core.App, router *router.Router[*core.RequestEvent]) []a
 		}
 		return apiEmptySuccessJSON(e, http.StatusOK)
 	})
-	// route 只接受任务并暴露内存快照；后台执行不得重新绑定请求 context，也不能把长下载塞回 HTTP 响应周期。
-	admin.POST("/system/update", func(e *core.RequestEvent) error {
-		locale := requestLocale(e.Request)
-		if _, err := decodeStrictJSON[systemUpdateRequest](e.Request, locale); err != nil {
-			return e.BadRequestError(validationErrorMessage(locale, "common.invalidRequestBody", err), err)
-		}
-		operation, err := defaultSystemUpdateService.StartUpdate(locale)
-		if err != nil {
-			switch {
-			case errors.Is(err, errSystemUpdateUnsupported):
-				return e.BadRequestError(err.Error(), nil)
-			default:
-				return apiErrorJSON(e, http.StatusInternalServerError, "SYSTEM_UPDATE_FAILED", serverText(locale, "system.updateFailed"), nil)
-			}
-		}
-		e.Response.Header().Set("Location", "/api/app/admin/system/update/status")
-		e.Response.Header().Set("Retry-After", "1")
-		e.Response.Header().Set("Cache-Control", "no-store")
-		return apiSuccessJSON(e, http.StatusAccepted, systemUpdateOperationResponse{Operation: operation})
-	})
-	admin.GET("/system/update/status", func(e *core.RequestEvent) error {
-		e.Response.Header().Set("Cache-Control", "no-store")
-		return apiSuccessJSON(e, http.StatusOK, systemUpdateOperationResponse{Operation: defaultSystemUpdateService.CurrentOperation(requestLocale(e.Request))})
-	})
-	admin.POST("/system/restart", func(e *core.RequestEvent) error {
-		locale := requestLocale(e.Request)
-		if _, err := decodeStrictJSON[systemRestartRequest](e.Request, locale); err != nil {
-			return e.BadRequestError(validationErrorMessage(locale, "common.invalidRequestBody", err), err)
-		}
-		if err := defaultSystemUpdateService.ReserveRestart(locale); err != nil {
-			return e.BadRequestError(err.Error(), nil)
-		}
-		if err := apiEmptySuccessJSON(e, http.StatusOK); err != nil {
-			defaultSystemUpdateService.RollbackRestart()
-			return err
-		}
-		// 只在管理员显式确认后退出，确保前端能先展示“更新完成”并开始等待健康检查恢复。
-		defaultSystemUpdateService.ScheduleRestart()
-		return nil
-	})
 	admin.GET("/media/icon-index", func(e *core.RequestEvent) error {
 		return handleBuiltInIconIndexStatus(app, e)
 	})
@@ -284,7 +244,6 @@ func registerRoutes(app core.App, router *router.Router[*core.RequestEvent]) []a
 
 	auth := api.Group("/api/app").Bind(appAuthMiddleware(app))
 	registerOIDCRoutes(app, api, admin, auth)
-	auth.GET("/system/version", func(e *core.RequestEvent) error { return handleSystemVersion(e) })
 	auth.PUT("/account/password", func(e *core.RequestEvent) error {
 		locale := requestLocale(e.Request)
 		if err := demoModePolicy.RejectAccountMutation(e); err != nil {
@@ -397,40 +356,4 @@ func registerRoutes(app core.App, router *router.Router[*core.RequestEvent]) []a
 
 	registerAPIFallbacks(api.Raw(), registry)
 	return registry.Contracts()
-}
-
-func handleSystemVersion(e *core.RequestEvent) error {
-	locale := requestLocale(e.Request)
-	if !canReadSystemVersion(e.Auth) {
-		return e.ForbiddenError(serverText(locale, "auth.adminRequiredShort"), nil)
-	}
-	force := e.Request.URL.Query().Get("force") == "true"
-	info, err := defaultSystemUpdateService.CheckVersion(e.Request.Context(), locale, force)
-	if err != nil {
-		return e.InternalServerError(serverText(locale, "system.checkVersionFailed"), err)
-	}
-	if !canPerformSystemUpdate(e.Auth) {
-		info = readOnlySystemVersionResponse(info, locale)
-	}
-	return apiSuccessJSON(e, http.StatusOK, info)
-}
-
-func canReadSystemVersion(user *core.Record) bool {
-	return user != nil && !user.GetBool("banned")
-}
-
-func canPerformSystemUpdate(user *core.Record) bool {
-	return user != nil && user.GetString("role") == "admin" && !user.GetBool("banned")
-}
-
-func readOnlySystemVersionResponse(response *systemVersionResponse, locale appLocale) *systemVersionResponse {
-	clone := cloneSystemVersionResponse(response, response != nil && response.Cached)
-	if clone == nil {
-		return nil
-	}
-	// 版本 badge 面向所有登录用户；执行更新和上游 raw details 仍只属于管理员排障/运维边界。
-	clone.UpdateSupported = false
-	clone.UnsupportedReason = serverText(locale, "auth.adminRequiredShort")
-	clone.ErrorDetails = nil
-	return clone
 }

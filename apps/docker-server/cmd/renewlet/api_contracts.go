@@ -360,12 +360,6 @@ type passwordResetStatusResponse struct {
 	Enabled bool `json:"enabled"`
 }
 
-// systemUpdateRequest 是管理员触发页面内更新的空请求体；保留严格 JSON 边界来拒绝意外字段。
-type systemUpdateRequest struct{}
-
-// systemRestartRequest 是管理员确认应用已替换二进制后的显式重启请求。
-type systemRestartRequest struct{}
-
 // calendarFeedCreateRequest 只允许空对象，用于显式拒绝前端/客户端误传 token 等敏感字段。
 type calendarFeedCreateRequest struct{}
 

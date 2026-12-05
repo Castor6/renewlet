@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,11 +40,18 @@ func init() {
 }
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "healthcheck" {
 		runHealthcheck()
 		return
 	}
-	if len(os.Args) > 1 && (os.Args[1] == "version" || os.Args[1] == "--version") {
+	if slices.Equal(args, []string{"--version-json"}) || slices.Equal(args, []string{"version", "--json"}) {
+		if err := writeVersionJSON(os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if len(args) > 0 && (args[0] == "version" || args[0] == "--version") {
 		fmt.Println(Version)
 		return
 	}
@@ -95,14 +103,9 @@ func main() {
 		if err := ensureSchema(e.App); err != nil {
 			return err
 		}
-		if err := defaultSystemUpdateService.InitializeState(e.App.DataDir()); err != nil {
-			return err
-		}
 		return ensureDemoMode(e.App)
 	})
 	app.OnTerminate().BindFunc(func(e *core.TerminateEvent) error {
-		// 更新任务只受服务生命周期和总超时控制；浏览器断开不会取消，PocketBase 退出则统一收敛后台工作。
-		defaultSystemUpdateService.Shutdown()
 		if err := pprofRuntime.Shutdown(); err != nil {
 			return err
 		}
