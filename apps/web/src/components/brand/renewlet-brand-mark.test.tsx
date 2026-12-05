@@ -8,16 +8,19 @@ describe("RenewletBrandMark", () => {
   it("keeps brand mark sizes on the shared component contract", () => {
     const { rerender } = render(<RenewletBrandMark data-testid="brand-mark" size="sm" />);
 
-    expect(screen.getByTestId("brand-mark")).toHaveClass("h-10", "w-10", "rounded-xl");
-    expect(screen.getByTestId("brand-mark").querySelector("svg")).toHaveClass("h-5", "w-5");
+    expect(screen.getByTestId("brand-mark")).toHaveClass("h-10", "w-10", "rounded-xl", "overflow-hidden");
+    const img = screen.getByTestId("brand-mark").querySelector("img");
+    expect(img).toHaveAttribute("src", "/icon-192.png");
+    expect(img).toHaveAttribute("aria-hidden", "true");
+    expect(img).toHaveClass("h-full", "w-full", "object-cover");
 
     rerender(<RenewletBrandMark data-testid="brand-mark" size="md" />);
-    expect(screen.getByTestId("brand-mark")).toHaveClass("h-12", "w-12", "rounded-xl");
-    expect(screen.getByTestId("brand-mark").querySelector("svg")).toHaveClass("h-6", "w-6");
+    expect(screen.getByTestId("brand-mark")).toHaveClass("h-12", "w-12", "rounded-xl", "overflow-hidden");
+    expect(screen.getByTestId("brand-mark").querySelector("img")).toHaveClass("h-full", "w-full", "object-cover");
 
     rerender(<RenewletBrandMark data-testid="brand-mark" size="lg" />);
-    expect(screen.getByTestId("brand-mark")).toHaveClass("h-14", "w-14", "rounded-2xl");
-    expect(screen.getByTestId("brand-mark").querySelector("svg")).toHaveClass("h-7", "w-7");
+    expect(screen.getByTestId("brand-mark")).toHaveClass("h-14", "w-14", "rounded-2xl", "overflow-hidden");
+    expect(screen.getByTestId("brand-mark").querySelector("img")).toHaveClass("h-full", "w-full", "object-cover");
   });
 
   it("centralizes brand colors and focus ring for interactive marks", () => {
@@ -31,7 +34,8 @@ describe("RenewletBrandMark", () => {
     expect(mark).toHaveClass(
       "bg-brand-mark",
       "text-brand-mark-foreground",
-      "ring-white/10",
+      "ring-border/80",
+      "dark:ring-white/15",
       "focus-visible:ring-2",
       "focus-visible:ring-ring",
       "focus-visible:ring-offset-background",

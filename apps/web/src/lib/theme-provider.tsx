@@ -9,8 +9,22 @@
  *   setTheme/system media change -> resolvedTheme -> document class -> favicon
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { updateBrandFavicon } from "@/lib/brand-favicon";
 import type { ResolvedThemeMode, ThemeMode } from "@/types/theme";
+
+const LIGHT_THEME_COLOR = "#f8fafc";
+const DARK_THEME_COLOR = "#0c0e12";
+
+function syncThemeMeta(resolvedTheme: ResolvedThemeMode): void {
+  const isDark = resolvedTheme === "dark";
+  const themeColorMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (themeColorMeta) {
+    themeColorMeta.content = isDark ? DARK_THEME_COLOR : LIGHT_THEME_COLOR;
+  }
+  const appleStatusBarMeta = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-status-bar-style"]');
+  if (appleStatusBarMeta) {
+    appleStatusBarMeta.content = isDark ? "black-translucent" : "default";
+  }
+}
 
 interface SetThemeOptions {
   localOverride?: boolean;
@@ -57,7 +71,8 @@ function readInitialThemeState(defaultTheme: ThemeMode): ThemeState {
 function applyResolvedTheme(resolvedTheme: ResolvedThemeMode) {
   if (typeof document === "undefined") return;
   document.documentElement.classList.toggle("dark", resolvedTheme === "dark");
-  updateBrandFavicon();
+  // Keep installed PWA chrome aligned with the resolved mode without replacing static favicon assets.
+  syncThemeMeta(resolvedTheme);
 }
 
 export function hasThemeModeOverride(): boolean {

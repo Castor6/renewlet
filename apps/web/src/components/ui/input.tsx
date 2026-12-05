@@ -9,11 +9,29 @@ import * as React from "react";
 
 import { cn } from "@/lib/utils";
 
+// Skip autocomplete on non-text input controls where the attribute is not meaningful.
+const NON_TEXT_INPUT_TYPES = new Set([
+  "button",
+  "checkbox",
+  "color",
+  "file",
+  "hidden",
+  "image",
+  "radio",
+  "range",
+  "reset",
+  "submit",
+]);
+
 const Input = React.forwardRef<HTMLInputElement, React.ComponentProps<"input">>(
-  ({ className, type, ...props }, ref) => {
+  ({ autoComplete, className, type, ...props }, ref) => {
+    const resolvedAutoComplete =
+      autoComplete ?? (type && NON_TEXT_INPUT_TYPES.has(type) ? undefined : "off");
+
     return (
       <input
         type={type}
+        {...(resolvedAutoComplete !== undefined ? { autoComplete: resolvedAutoComplete } : {})}
         className={cn(
           "flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-base ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 aria-invalid:border-destructive aria-invalid:focus-visible:ring-destructive/40 disabled:cursor-not-allowed disabled:opacity-50 md:text-sm",
           className,

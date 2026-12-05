@@ -1,21 +1,14 @@
 import type { ReactNode } from "react";
 
-import { RenewletLogo } from "@/components/icons/renewlet-logo";
 import Link from "@/components/router-link";
 import { cn } from "@/lib/utils";
 
 export type RenewletBrandMarkSize = "sm" | "md" | "lg";
 
 const brandMarkFrameClasses: Record<RenewletBrandMarkSize, string> = {
-  sm: "h-10 w-10 rounded-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_14px_30px_-20px_rgba(0,0,0,0.8)]",
-  md: "h-12 w-12 rounded-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_16px_32px_-22px_rgba(0,0,0,0.8)]",
-  lg: "h-14 w-14 rounded-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_18px_36px_-22px_rgba(0,0,0,0.82)]",
-};
-
-const brandMarkLogoClasses: Record<RenewletBrandMarkSize, string> = {
-  sm: "h-5 w-5",
-  md: "h-6 w-6",
-  lg: "h-7 w-7",
+  sm: "h-10 w-10 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.08),0_6px_14px_-8px_rgba(15,23,42,0.22)]",
+  md: "h-12 w-12 rounded-xl shadow-[0_1px_3px_rgba(15,23,42,0.08),0_8px_18px_-10px_rgba(15,23,42,0.24)]",
+  lg: "h-14 w-14 rounded-2xl shadow-[0_2px_4px_rgba(15,23,42,0.08),0_10px_22px_-12px_rgba(15,23,42,0.26)]",
 };
 
 type RenewletBrandMarkProps = {
@@ -39,13 +32,23 @@ export function RenewletBrandMark({
   ...props
 }: RenewletBrandMarkProps) {
   const markClassName = cn(
-    "inline-flex shrink-0 items-center justify-center bg-brand-mark text-brand-mark-foreground ring-1 ring-white/10",
+    "inline-flex shrink-0 items-center justify-center overflow-hidden bg-brand-mark text-brand-mark-foreground ring-1 ring-border/80 dark:ring-white/15",
     interactive &&
       "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
     brandMarkFrameClasses[size],
     className,
   );
-  const logo = <RenewletLogo className={brandMarkLogoClasses[size]} />;
+  const logo = (
+    <img
+      src="/icon-192.png"
+      alt=""
+      aria-hidden="true"
+      width={192}
+      height={192}
+      decoding="async"
+      className="h-full w-full object-cover"
+    />
+  );
 
   if (href) {
     return (

@@ -169,3 +169,54 @@ func TestStaticContentEncodingResponseContract(t *testing.T) {
 		t.Fatalf("unexpected identity Content-Encoding=%q", got)
 	}
 }
+
+func TestStaticWebManifestContentType(t *testing.T) {
+	staticFS := fstest.MapFS{
+		"index.html":          {Data: []byte("<!doctype html><main>renewlet-spa</main>")},
+		"site.webmanifest":    {Data: []byte(`{"name":"Renewlet"}`)},
+		"site.webmanifest.br": {Data: []byte("brotli-manifest")},
+		"site.webmanifest.gz": {Data: []byte("gzip-manifest")},
+	}
+	app := newSchemaTestApp(t)
+	router, err := apis.NewRouter(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := registerStaticFallback(router, staticFS, customHeadHTMLConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	mux, err := router.BuildMux()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name           string
+		acceptEncoding string
+		wantEncoding   string
+		wantBody       string
+	}{
+		{name: "identity", acceptEncoding: "", wantEncoding: "", wantBody: `{"name":"Renewlet"}`},
+		{name: "brotli", acceptEncoding: "br", wantEncoding: "br", wantBody: "brotli-manifest"},
+		{name: "gzip", acceptEncoding: "gzip", wantEncoding: "gzip", wantBody: "gzip-manifest"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/site.webmanifest", nil)
+			if tc.acceptEncoding != "" {
+				request.Header.Set("Accept-Encoding", tc.acceptEncoding)
+			}
+			response := httptest.NewRecorder()
+			mux.ServeHTTP(response, request)
+
+			if response.Code != http.StatusOK || response.Body.String() != tc.wantBody {
+				t.Fatalf("got %d %q, want 200 %q", response.Code, response.Body.String(), tc.wantBody)
+			}
+			if got := response.Header().Get("Content-Encoding"); got != tc.wantEncoding {
+				t.Fatalf("Content-Encoding = %q, want %q", got, tc.wantEncoding)
+			}
+			if got := response.Header().Get("Content-Type"); !strings.HasPrefix(got, "application/manifest+json") {
+				t.Fatalf("Content-Type = %q, want application/manifest+json prefix", got)
+			}
+		})
+	}
+}

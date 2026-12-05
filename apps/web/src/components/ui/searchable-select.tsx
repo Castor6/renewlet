@@ -142,6 +142,7 @@ export function SearchableSelect({
             <Command.Input
               value={search}
               onValueChange={setSearch}
+              autoComplete="off"
               placeholder={resolvedSearchPlaceholder}
               className="h-10 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
             />

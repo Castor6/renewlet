@@ -11,7 +11,6 @@
  */
 
 import type { CustomThemeColor, ThemeVariant } from "@/types/theme";
-import { updateBrandFavicon } from "@/lib/brand-favicon";
 
 /** 将自定义主题色写入 CSS 变量（作用于全站）。 */
 export function applyCustomTheme(color: CustomThemeColor): void {
@@ -32,11 +31,9 @@ export function applyCustomTheme(color: CustomThemeColor): void {
   // 自定义主题下成功色复用主色，保持单用户主题的一致视觉语义。
   root.style.setProperty("--success", `${h} ${s}% ${l}%`);
 
-  // 预留 sidebar token，避免未来恢复侧边栏时自定义主题缺色。
+  // Reserve sidebar tokens for custom themes.
   root.style.setProperty("--sidebar-primary", `${h} ${s}% ${l}%`);
   root.style.setProperty("--sidebar-ring", `${h} ${s}% ${l}%`);
-
-  updateBrandFavicon();
 }
 
 /** 清理自定义主题色（恢复为预设主题 CSS 变量）。 */
@@ -76,5 +73,4 @@ export function applyThemeVariant(variant: ThemeVariant, customColor: CustomThem
 
   clearCustomTheme();
   root.setAttribute("data-theme", variant);
-  updateBrandFavicon();
 }
