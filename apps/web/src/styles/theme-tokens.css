@@ -40,9 +40,9 @@
 
     --radius: 0.75rem;
 
-    /* Custom brand mark tokens match the light porcelain-mint app icon surface. */
-    --brand-mark: 156 42% 96%;
-    --brand-mark-foreground: 220 25% 12%;
+    /* Custom brand mark tokens match the neutral dark charcoal app icon surface. */
+    --brand-mark: 218 14% 11%;
+    --brand-mark-foreground: 0 0% 98%;
     --app-shadow-card: 0 1px 3px 0 hsla(220, 25%, 10%, 0.04), 0 1px 2px -1px hsla(220, 25%, 10%, 0.04);
 
     /* 图表颜色顺序是统计图默认色板，新增颜色会改变既有分类的视觉映射。 */

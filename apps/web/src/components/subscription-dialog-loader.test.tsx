@@ -18,7 +18,7 @@ vi.mock("@/components/subscription-dialog-content", async () => {
   return {
     SubscriptionDialogContent: () => (
       <form data-testid="subscription-dialog-real-content">
-        <input aria-label="服务名称" autoFocus />
+        <input aria-label="服务名称" />
       </form>
     ),
   };
@@ -62,6 +62,8 @@ describe("SubscriptionDialog loading shell", () => {
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(screen.getByTestId("dialog-module-pending")).toBeInTheDocument();
     expect(dialog).toHaveAttribute("aria-busy", "true");
+    const heading = screen.getByRole("heading", { name: "添加新订阅" });
+    expect(heading).toHaveFocus();
 
     await act(async () => {
       moduleGate.release();
@@ -73,6 +75,9 @@ describe("SubscriptionDialog loading shell", () => {
     expect(document.querySelector("[data-dialog-overlay]")).toBe(overlay);
     expect(screen.queryByTestId("dialog-module-pending")).not.toBeInTheDocument();
     expect(dialog).not.toHaveAttribute("aria-busy");
+    expect(heading).toHaveFocus();
+    expect(screen.getByLabelText("服务名称")).not.toHaveFocus();
+    await user.tab();
     expect(screen.getByLabelText("服务名称")).toHaveFocus();
 
     await user.click(screen.getByRole("button", { name: "关闭" }));
@@ -81,5 +86,7 @@ describe("SubscriptionDialog loading shell", () => {
     expect(screen.getByTestId("subscription-dialog-real-content")).toBeInTheDocument();
     expect(screen.queryByTestId("dialog-module-pending")).not.toBeInTheDocument();
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(screen.getByRole("heading", { name: "添加新订阅" })).toHaveFocus();
+    expect(screen.getByLabelText("服务名称")).not.toHaveFocus();
   });
 });

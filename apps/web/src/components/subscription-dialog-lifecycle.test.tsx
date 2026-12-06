@@ -368,9 +368,11 @@ it("keeps the frozen version and stored billing date until the user reviews a pa
     </TooltipProvider>
   );
   const { rerender } = render(view(subscription));
+  const heading = screen.getByRole("heading", { name: "恢复订阅" });
   const status = screen.getByRole("combobox", { name: "状态" });
   const submit = screen.getByRole("button", { name: "恢复订阅" });
-  expect(status).toHaveFocus();
+  expect(heading).toHaveFocus();
+  expect(status).not.toHaveFocus();
   await user.click(submit);
   expect(status).toHaveAttribute("aria-invalid", "true");
   expect(status).toHaveFocus();
@@ -383,4 +385,40 @@ it("keeps the frozen version and stored billing date until the user reviews a pa
     name: subscription.name, status: "active", nextBillingDate: "2099-02-14",
     source: subscription,
   }));
+});
+
+it("keeps initial focus on the dialog heading across create, clone, and edit sessions", () => {
+  const source = makeSubscription({ name: "Netflix" });
+  const createView = render(
+    <TooltipProvider>
+      <SubscriptionDialog mode="create" open loadingPreview={null} onOpenChange={vi.fn()} onSubmit={vi.fn()} />
+    </TooltipProvider>,
+  );
+  expect(screen.getByRole("heading", { name: "添加新订阅" })).toHaveFocus();
+  expect(screen.getByLabelText(/服务名称/)).not.toHaveFocus();
+  createView.unmount();
+
+  const cloneView = render(
+    <TooltipProvider>
+      <SubscriptionDialog mode="create" open initialSubscription={source} loadingPreview={source} onOpenChange={vi.fn()} onSubmit={vi.fn()} />
+    </TooltipProvider>,
+  );
+  expect(screen.getByRole("heading", { name: "复制订阅" })).toHaveFocus();
+  expect(screen.getByLabelText(/服务名称/)).not.toHaveFocus();
+  cloneView.unmount();
+
+  const editView = render(
+    <TooltipProvider>
+      <SubscriptionDialog mode="edit" open loading subscription={null} loadingPreview={source} onOpenChange={vi.fn()} onSubmit={vi.fn()} />
+    </TooltipProvider>,
+  );
+  const editHeading = screen.getByRole("heading", { name: "编辑订阅" });
+  expect(editHeading).toHaveFocus();
+  editView.rerender(
+    <TooltipProvider>
+      <SubscriptionDialog mode="edit" open loading={false} subscription={source} loadingPreview={source} onOpenChange={vi.fn()} onSubmit={vi.fn()} />
+    </TooltipProvider>,
+  );
+  expect(editHeading).toHaveFocus();
+  expect(screen.getByLabelText(/服务名称/)).not.toHaveFocus();
 });

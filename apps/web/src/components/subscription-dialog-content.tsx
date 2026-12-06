@@ -23,7 +23,6 @@ import { useExchangeRates } from "@/hooks/use-exchange-rates";
 import { subscriptionToFormState, useSubscriptionDialogSession } from "@/hooks/use-subscription-dialog-session";
 import { useSubscriptionFormAutoDates } from "@/hooks/use-subscription-form-auto-dates";
 import { useManagedCurrencyOptions } from "@/hooks/use-managed-currency-options";
-import { useDeferredDialogInitialFocus } from "@/hooks/use-deferred-dialog-initial-focus";
 import { useSettings } from "@/hooks/use-settings";
 import {
   DEFAULT_NOTIFICATION_REMINDER_DAYS,
@@ -127,11 +126,6 @@ export function SubscriptionDialogContent(props: SubscriptionDialogContentProps)
     enabledCurrencyValues,
   });
   const resume = props.mode === "edit" && props.resume === true;
-  const resolveInitialFocus = useCallback(
-    () => formRef.current?.querySelector<HTMLElement>(resume ? '#edit-status' : 'input:not([type="hidden"]):not([disabled])') ?? null,
-    [resume],
-  );
-  useDeferredDialogInitialFocus(props.open, props.loading !== true, "subscription-form", resolveInitialFocus);
   const idPrefix = props.mode === "edit" ? "edit-" : "";
   // 主表单和家庭共享成员管理器复用同一选项数组，避免嵌套弹层在顺序或禁用当前项回显上分叉。
   const balanceCurrencyOptions = useManagedCurrencyOptions({
