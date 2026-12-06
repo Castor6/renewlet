@@ -32,6 +32,7 @@ function handleSubscriptionDialogIntent(): void {
 export function SubscriptionDialog(props: SubscriptionDialogProps) {
   const { t } = useI18n();
   const { onOpenChange } = props;
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const submittingRef = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const handleSubmittingChange = useCallback((pending: boolean) => {
@@ -72,6 +73,12 @@ export function SubscriptionDialog(props: SubscriptionDialogProps) {
 
       <DialogContent
         closeLabel={t("common.close")}
+        // Keep initial focus on the static heading so opening create, clone, edit, or resume
+        // does not activate form fields or pop up the mobile soft keyboard automatically.
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          titleRef.current?.focus();
+        }}
         onCloseAutoFocus={props.mode === "edit" && props.resume ? (event) => {
           event.preventDefault();
           const trigger = props.restoreFocusRef?.current;
@@ -85,7 +92,7 @@ export function SubscriptionDialog(props: SubscriptionDialogProps) {
         aria-busy={submitting || modulePending || props.loading ? true : undefined}
       >
         <DialogHeader data-subscription-dialog-header="" className="shrink-0 p-6 pb-0">
-          <DialogTitle className="text-xl font-semibold">
+          <DialogTitle ref={titleRef} tabIndex={-1} className="text-xl font-semibold outline-none">
             {props.mode === "create"
               ? isCloneCreateMode
                 ? t("subscription.cloneDialogTitle")
