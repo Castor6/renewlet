@@ -23,6 +23,7 @@ This repository is maintained independently from upstream [zhiyingzzhou/renewlet
 
 - Keep prices, billing cycles, renewal dates, payment methods, prepaid balances, and notes in one place.
 - Prioritize upcoming renewals on the dashboard with quick renew, duplicate, pin, and desktop right-click card actions.
+- View upcoming renewals on your Mac with an optional [desktop widget](apps/macos/README.md) built locally using Apple Command Line Tools.
 - Pause a subscription from its action menu and resume as Active or Trial after reviewing dates. Family collection reminders continue while paused.
 - Review monthly or yearly spending, track a budget, and convert between currencies.
 - Send reminders in your timezone through Telegram, Notifyx, Webhook, WeCom, DingTalk, email, Bark, ServerChan, Discord, or PushPlus.
