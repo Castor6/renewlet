@@ -7,16 +7,24 @@ struct SubscriptionLogo: View {
     let url: URL?
     let lastUpdate: Date?
     @State private var image: NSImage?
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let dark = scheme == .dark
+        let ink = Color(red: 0.06, green: 0.07, blue: 0.10)
         Group {
             if let image {
                 Image(nsImage: image)
-                    .resizable().scaledToFit().padding(3)
+                    .resizable().scaledToFit()
+                    .shadow(color: ink.opacity(dark ? 0.28 : 0.42), radius: 0.7)
+                    .shadow(color: ink.opacity(dark ? 0.14 : 0.18), radius: 0.7, y: 0.7)
+                    .shadow(color: .white.opacity(dark ? 0.34 : 0.82), radius: 0.7)
+                    .padding(3)
                     .frame(width: 32, height: 32)
-                    .background(.white, in: shape)
-                    .overlay(shape.strokeBorder(.black.opacity(0.08)))
+                    .background((dark ? Color(white: 0.9).opacity(0.88) : .white.opacity(0.62)), in: shape)
+                    .overlay(shape.strokeBorder(dark ? .white.opacity(0.22) : .black.opacity(0.08)))
+                    .shadow(color: ink.opacity(dark ? 0.24 : 0.04), radius: 1, y: 0.7)
             } else {
                 let palette: [Color] = [.teal, .indigo, .blue, .pink, .purple, .orange]
                 let color = palette[name.utf8.reduce(0) { ($0 + Int($1)) % palette.count }]
@@ -29,7 +37,7 @@ struct SubscriptionLogo: View {
         .accessibilityHidden(true)
         .task(id: lastUpdate) {
             guard let url, let data = try? await LogoLoader.download(url), !Task.isCancelled,
-                let decoded = LogoLoader.decode(data)
+                let decoded = await LogoLoader.decode(data), !Task.isCancelled
             else { return }
             image = decoded
         }
@@ -81,7 +89,7 @@ enum LogoLoader {
         return data
     }
 
-    static func decode(_ data: Data) -> NSImage? {
+    @MainActor static func decode(_ data: Data) async -> NSImage? {
         guard !data.isEmpty, data.count <= limit else { return nil }
         if let source = CGImageSourceCreateWithData(data as CFData, nil),
             let type = CGImageSourceGetType(source), UTType(type as String)?.conforms(to: .image) == true
@@ -97,9 +105,12 @@ enum LogoLoader {
             return NSImage(cgImage: thumb, size: .zero)
         }
 
-        // ImageIO cannot thumbnail the SVG files used by the built-in icon providers.
-        guard data.prefix(4096).range(of: Data("<svg".utf8)) != nil,
-            let image = NSImage(data: data), image.isValid,
+        guard data.prefix(4096).range(of: Data("<svg".utf8)) != nil else { return nil }
+        // AppKit omits SVG filters such as feGaussianBlur.
+        if data.range(of: Data("<filter".utf8)) != nil, let image = await FilteredSVG.render(data) {
+            return image
+        }
+        guard let image = NSImage(data: data), image.isValid,
             image.size.width > 0, image.size.height > 0
         else { return nil }
         return image
