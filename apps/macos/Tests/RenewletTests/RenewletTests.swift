@@ -144,41 +144,63 @@ private actor MockServer {
     #expect(store.lastUpdate == nil)
 }
 
-@MainActor @Test func desktopLayoutAndHandles() throws {
+@MainActor @Test func desktopWindowMouseEvents() async throws {
     _ = NSApplication.shared
     let suite = UUID().uuidString
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
-    let store = Store(storage: MemoryStorage(), defaults: defaults)
+    let storage = MemoryStorage()
+    storage.value = try Connection(address: "https://example.org", input: testToken)
+    let store = Store(storage: storage, defaults: defaults) { _, _ in
+        [try Renewal(id: "1", name: "测试", price: "1", currency: "CNY", date: "2099-01-01", automatic: true)]
+    }
+    await store.refresh()
     let panel = DesktopPanel(store: store, defaults: defaults) {}
     defer { panel.close() }
     #expect(panel.level < .normal)
     #expect(!panel.hidesOnDeactivate)
     let content = try #require(panel.contentView)
     content.layoutSubtreeIfNeeded()
-    func handles(_ view: NSView) -> [WindowHandle.Handle] {
-        if let handle = view as? WindowHandle.Handle { return [handle] }
-        return view.subviews.flatMap { handles($0) }
+
+    func drag(x: CGFloat, y: CGFloat, dx: CGFloat, dy: CGFloat) throws {
+        let start = NSPoint(x: panel.frame.minX + x, y: panel.frame.minY + y)
+        func send(_ type: NSEvent.EventType, fraction: CGFloat) throws {
+            let position = NSPoint(x: start.x + dx * fraction, y: start.y + dy * fraction)
+            let event = try #require(
+                NSEvent.mouseEvent(
+                    with: type, location: panel.convertPoint(fromScreen: position),
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            panel.sendEvent(event)
+        }
+        try send(.leftMouseDown, fraction: 0)
+        try send(.leftMouseDragged, fraction: 0.5)
+        try send(.leftMouseDragged, fraction: 1)
+        try send(.leftMouseUp, fraction: 1)
+        content.layoutSubtreeIfNeeded()
     }
-    let regions = handles(content)
-    let drag = try #require(regions.first { !$0.resize })
-    let grip = try #require(regions.first { $0.resize })
-    #expect(drag.bounds.width > 100)
-    #expect(grip.bounds.height >= 20)
-    let old = panel.frame
-    let anchor = NSPoint(x: old.midX, y: old.maxY - 20)
-    drag.applyDrag(to: panel, from: old, start: anchor, point: .init(x: anchor.x + 30, y: anchor.y - 20))
+
+    // Include the former dead zone above the title, a row, and empty space below it.
+    for y in [panel.frame.height - 7, panel.frame.height - 26, panel.frame.height - 75, 100] {
+        let before = panel.frame
+        try drag(x: 80, y: y, dx: 10, dy: -6)
+        #expect(panel.frame == before.offsetBy(dx: 10, dy: -6))
+    }
     let moved = panel.frame
-    #expect(moved.origin == old.offsetBy(dx: 30, dy: -20).origin)
-    grip.applyDrag(to: panel, from: moved, start: anchor, point: .init(x: anchor.x + 10, y: anchor.y - 10))
+    try drag(x: 80, y: 100, dx: 1, dy: -2)
+    #expect(panel.frame == moved)
+    try drag(x: moved.width - 26, y: moved.height - 26, dx: 40, dy: -30)
+    #expect(panel.frame == moved)
+    try drag(x: 32, y: 19, dx: 50, dy: 30)
+    #expect(panel.frame == moved)
+    try drag(x: moved.width - 24, y: 19, dx: 10, dy: -10)
     let resized = panel.frame
     #expect(resized.maxY == moved.maxY)
-    #expect(resized.width == old.width + 10)
-    #expect(resized.height == old.height + 10)
-    panel.savePosition()
-    panel.setFrame(old, display: false)
+    #expect(resized.width == moved.width + 10)
+    #expect(resized.height == moved.height + 10)
+    panel.setFrame(moved, display: false)
     panel.restore()
     #expect(panel.frame == resized)
-    grip.applyDrag(to: panel, from: resized, start: anchor, point: .init(x: anchor.x - 500, y: anchor.y + 500))
+    try drag(x: resized.width - 24, y: 19, dx: -500, dy: 500)
     #expect(panel.frame.size == panel.minSize)
 }

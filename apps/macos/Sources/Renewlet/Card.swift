@@ -20,7 +20,8 @@ struct Card: View {
                     }
                     Spacer(minLength: 0)
                 }
-                .overlay(WindowHandle(resize: false).help("拖动移动小组件"))
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle()).help("按住拖动小组件")
                 if hovering || store.busy {
                     icon(store.hidden ? "eye.slash" : "eye", store.hidden ? "显示金额" : "隐藏金额") {
                         store.hidden.toggle()
@@ -71,7 +72,7 @@ struct Card: View {
                     } label: {
                         Label("未来 \(store.days) 天", systemImage: "arrow.up.right.square")
                     }
-                    .buttonStyle(.plain).help("打开 Renewlet")
+                    .buttonStyle(.plain).background(WindowControl()).help("打开 Renewlet")
                 } else {
                     Text("Renewlet").fontWeight(.medium)
                 }
@@ -85,7 +86,7 @@ struct Card: View {
                         .help("上次同步：\(date.formatted())")
                 }
                 Image(systemName: "arrow.down.right")
-                    .overlay(WindowHandle(resize: true).frame(width: 26, height: 26).help("拖动调整大小"))
+                    .background(WindowControl(resize: true).frame(width: 34, height: 34)).help("拖动调整大小")
                     .padding(.leading, 4)
             }
             .foregroundStyle(.secondary).font(.system(size: 11))
@@ -102,7 +103,10 @@ struct Card: View {
             }
         }
         .clipShape(.rect(cornerRadius: 24, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(.white.opacity(0.23)))
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(.white.opacity(0.23))
+                .allowsHitTesting(false)
+        )
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.15), value: hovering)
     }
@@ -110,7 +114,8 @@ struct Card: View {
     private func icon(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).frame(width: 21, height: 24).contentShape(Rectangle())
-        }.buttonStyle(.plain).foregroundStyle(.secondary).help(label).accessibilityLabel(label)
+        }.buttonStyle(.plain).background(WindowControl()).foregroundStyle(.secondary).help(label)
+            .accessibilityLabel(label)
     }
 
     private func message(_ symbol: String, _ title: String, _ detail: String, _ action: String) -> some View {
@@ -119,7 +124,9 @@ struct Card: View {
             Image(systemName: symbol).font(.system(size: 30)).foregroundStyle(.teal)
             Text(title).font(.headline)
             Text(detail).foregroundStyle(.secondary).font(.callout).multilineTextAlignment(.center)
-            Button(action, action: settings).buttonStyle(.borderedProminent).tint(.teal).padding(.top, 4)
+            Button(action, action: settings).buttonStyle(.borderedProminent).tint(.teal).background(
+                WindowControl()
+            ).padding(.top, 4)
             Spacer()
         }.padding(.horizontal)
     }
