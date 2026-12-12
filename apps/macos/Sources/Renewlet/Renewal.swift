@@ -3,9 +3,13 @@ import Foundation
 struct Renewal: Identifiable, Sendable {
     let id, name, date, amount: String
     let automatic: Bool
+    let logoURL: URL?
     private let components: DateComponents
 
-    init(id: String, name: String, price: String, currency: String, date: String, automatic: Bool) throws {
+    init(
+        id: String, name: String, price: String, currency: String, date: String, automatic: Bool,
+        logo: String? = nil
+    ) throws {
         guard let match = date.wholeMatch(of: /([0-9]{4})-([0-9]{2})-([0-9]{2})/),
             let value = Decimal(string: price, locale: Locale(identifier: "en_US_POSIX"))
         else { throw ConnectionError.invalidData }
@@ -15,6 +19,7 @@ struct Renewal: Identifiable, Sendable {
         self.name = name
         self.date = date
         self.automatic = automatic
+        logoURL = logo.flatMap(LogoLoader.source)
         components = parts
         let number = value.formatted(.number.locale(Locale(identifier: "zh_CN")).precision(.fractionLength(0...6)))
         let symbol = ["CNY": "¥", "USD": "$", "EUR": "€", "GBP": "£", "JPY": "JP¥", "HKD": "HK$"][currency]

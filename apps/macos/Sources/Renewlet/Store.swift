@@ -13,6 +13,7 @@ final class Store {
     private(set) var busy = false
     private(set) var days: Int
     var interval: Int { didSet { defaults.set(interval, forKey: "interval") } }
+    var showLogos: Bool { didSet { defaults.set(showLogos, forKey: "showLogos") } }
     var hidden: Bool { didSet { defaults.set(hidden, forKey: "hidden") } }
     var opacity: Double { didSet { defaults.set(opacity, forKey: "opacity") } }
     var theme: String { didSet { defaults.set(theme, forKey: "theme") } }
@@ -27,9 +28,12 @@ final class Store {
         self.storage = storage
         self.fetch = fetch
         self.defaults = defaults
-        defaults.register(defaults: ["interval": 30, "days": 30, "opacity": 0.8, "theme": "system"])
+        defaults.register(defaults: [
+            "showLogos": true, "interval": 30, "days": 30, "opacity": 0.8, "theme": "system",
+        ])
         days = defaults.integer(forKey: "days")
         interval = defaults.integer(forKey: "interval")
+        showLogos = defaults.bool(forKey: "showLogos")
         hidden = defaults.bool(forKey: "hidden")
         opacity = defaults.double(forKey: "opacity")
         theme = defaults.string(forKey: "theme") ?? "system"

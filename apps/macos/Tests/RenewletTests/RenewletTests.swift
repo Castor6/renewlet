@@ -102,10 +102,13 @@ private final class MemoryStorage: ConnectionStorage {
     #expect(!store.busy)
     store.now = .distantFuture
     #expect(store.items.isEmpty)
+    #expect(store.showLogos)
+    store.showLogos = false
     store.hidden = true
     let restored = Store(storage: storage, defaults: defaults)
     #expect(restored.site == store.site)
     #expect(restored.hidden)
+    #expect(!restored.showLogos)
     try store.disconnect()
     #expect(store.site == nil)
     #expect(storage.value == nil)

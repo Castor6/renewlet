@@ -53,10 +53,13 @@ struct Card: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(items) { item in
-                            RenewalRow(item: item, now: store.now, hidden: store.hidden)
-                                .contentShape(Rectangle())
-                                .onTapGesture(count: 2) { store.openSite() }
-                                .help("\(item.name) · \(item.date) · 双击打开 Renewlet")
+                            RenewalRow(
+                                item: item, now: store.now, hidden: store.hidden, showLogos: store.showLogos,
+                                lastUpdate: store.lastUpdate
+                            )
+                            .contentShape(Rectangle())
+                            .onTapGesture(count: 2) { store.openSite() }
+                            .help("\(item.name) · \(item.date) · 双击打开 Renewlet")
                         }
                     }
                     .padding(.horizontal, 16)
@@ -136,17 +139,16 @@ private struct RenewalRow: View {
     let item: Renewal
     let now: Date
     let hidden: Bool
+    let showLogos: Bool
+    let lastUpdate: Date?
 
     var body: some View {
-        let palette: [Color] = [.teal, .indigo, .blue, .pink, .purple, .orange]
-        let color = palette[item.name.utf8.reduce(0) { ($0 + Int($1)) % palette.count }]
+        let logo = showLogos ? item.logoURL : nil
         let days = item.daysLeft(from: now)
         let urgency: Color = days == 0 ? .red : days <= 3 ? .orange : .secondary
         HStack(spacing: 10) {
-            Text(item.name.prefix(1).uppercased())
-                .font(.system(size: 16, weight: .semibold, design: .rounded))
-                .foregroundStyle(.white).frame(width: 32, height: 32)
-                .background(color.gradient, in: RoundedRectangle(cornerRadius: 10))
+            SubscriptionLogo(name: item.name, url: logo, lastUpdate: lastUpdate)
+                .id(logo)
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.name).font(.system(size: 14, weight: .medium))
                 Text("\(item.monthDay) · \(item.automatic ? "自动" : "手动")")

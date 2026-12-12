@@ -57,6 +57,8 @@ struct SettingsView: View {
                         Text("深色").tag("dark")
                     }
                     Slider(value: $store.opacity, in: 0.25...1) { Text("背景不透明度") }
+                    Toggle("加载订阅图标", isOn: $store.showLogos)
+                        .help("直接访问订阅中的图标链接，不发送 Renewlet 令牌。关闭后显示首字。")
                     Toggle("隐藏金额", isOn: $store.hidden)
                     Toggle(
                         "登录时启动",
@@ -110,7 +112,7 @@ struct SettingsView: View {
                 .keyboardShortcut(.defaultAction)
             }.padding(16)
         }
-        .frame(width: 460, height: 532)
+        .frame(width: 460, height: 568)
         .onDisappear { saving?.cancel() }
     }
 

@@ -90,7 +90,7 @@ enum PublicAPI {
             guard item.dueType == "renewal", ["active", "trial"].contains(sub.status) else { return nil }
             return try Renewal(
                 id: sub.id, name: sub.name, price: sub.price, currency: sub.currency,
-                date: item.dueDate, automatic: sub.autoRenew)
+                date: item.dueDate, automatic: sub.autoRenew, logo: sub.logo)
         }.sorted { $0.date < $1.date }
     }
 
@@ -105,6 +105,7 @@ enum PublicAPI {
         struct Subscription: Decodable {
             let id, name, price, currency, status: String
             let autoRenew: Bool
+            let logo: String?
         }
     }
 }
