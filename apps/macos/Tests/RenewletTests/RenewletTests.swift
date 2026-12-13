@@ -198,6 +198,8 @@ private actor MockServer {
     #expect(panel.frame == moved)
     try drag(x: moved.width - 24, y: 19, dx: 10, dy: -10)
     let resized = panel.frame
+    #expect(defaults.string(forKey: "desktopScreen") != nil)
+    #expect(defaults.string(forKey: "desktopVisibleFrame") != nil)
     #expect(resized.maxY == moved.maxY)
     #expect(resized.width == moved.width + 10)
     #expect(resized.height == moved.height + 10)
@@ -206,4 +208,83 @@ private actor MockServer {
     #expect(panel.frame == resized)
     try drag(x: resized.width - 24, y: 19, dx: -500, dy: 500)
     #expect(panel.frame.size == panel.minSize)
+}
+
+private actor LoginServer {
+    private(set) var requests = 0
+
+    func fetch() throws -> [Renewal] {
+        requests += 1
+        switch requests {
+        case 1: throw URLError(.notConnectedToInternet)
+        case 2: throw URLError(.cannotFindHost)
+        case 3: return []
+        default: throw ConnectionError.denied
+        }
+    }
+}
+
+@MainActor @Test func networkRecoveryBypassesLongRefreshInterval() async throws {
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let storage = MemoryStorage()
+    storage.value = try Connection(address: "https://example.org", input: testToken)
+    let server = LoginServer()
+    let store = Store(storage: storage, defaults: defaults) { _, _ in try await server.fetch() }
+    store.interval = 60
+    await store.refresh()
+    #expect(store.failure == .unavailable)
+    #expect(store.retryingNetwork)
+    await store.refreshIfNeeded(networkAvailable: true)
+    #expect(await server.requests == 2)
+    // DNS is still starting up. Recover even if there is no further network change.
+    await store.refreshIfNeeded(at: Date().addingTimeInterval(65))
+    #expect(await server.requests == 2)
+    await store.refreshIfNeeded(at: Date().addingTimeInterval(125))
+    #expect(store.lastUpdate != nil)
+    #expect(store.failure == nil)
+    await store.refreshIfNeeded(networkAvailable: true)
+    await store.refreshIfNeeded(at: Date().addingTimeInterval(1800))
+    #expect(await server.requests == 3)
+    await store.refreshIfNeeded(at: Date().addingTimeInterval(3605))
+    #expect(store.failure == .denied)
+    await store.refreshIfNeeded(networkAvailable: true)
+    await store.refreshIfNeeded(at: Date().addingTimeInterval(300))
+    #expect(await server.requests == 4)
+}
+
+@MainActor @Test func transientScreenChangesPreserveDesktopPlacement() throws {
+    _ = NSApplication.shared
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = Store(storage: MemoryStorage(), defaults: defaults)
+    let large = DesktopPanel.Display(id: "external", bounds: NSRect(x: 0, y: 60, width: 1800, height: 1040))
+    let small = DesktopPanel.Display(id: "built-in", bounds: NSRect(x: 0, y: 50, width: 1200, height: 750))
+    let saved = NSRect(x: 1380, y: 726, width: 400, height: 350)
+    defaults.set(NSStringFromRect(saved), forKey: "desktopFrame")
+    let panel = DesktopPanel(store: store, defaults: defaults) {}
+    defer { panel.close() }
+
+    // A legacy frame just outside the visible area should slide into view without being replaced.
+    let smaller = large.bounds.insetBy(dx: 30, dy: 30)
+    panel.restore(on: [.init(id: "external", bounds: smaller)])
+    #expect(panel.frame == saved.offsetBy(dx: -10, dy: -6))
+    #expect(defaults.string(forKey: "desktopFrame") == NSStringFromRect(saved))
+
+    defaults.set(large.id, forKey: "desktopScreen")
+    defaults.set(NSStringFromRect(large.bounds), forKey: "desktopVisibleFrame")
+    panel.restore(on: [small])
+    #expect(panel.frame == NSRect(x: 780, y: 426, width: 400, height: 350))
+    panel.restore(on: [small, large])
+    #expect(panel.frame == saved)
+    let shifted = DesktopPanel.Display(id: large.id, bounds: large.bounds.offsetBy(dx: -1800, dy: 20))
+    panel.restore(on: [small, shifted])
+    #expect(panel.frame == saved.offsetBy(dx: -1800, dy: 20))
+    #expect(defaults.string(forKey: "desktopFrame") == NSStringFromRect(saved))
+
+    panel.restore(reset: true)
+    #expect(defaults.string(forKey: "desktopFrame") == NSStringFromRect(panel.frame))
+    #expect(defaults.string(forKey: "desktopScreen") != large.id)
 }

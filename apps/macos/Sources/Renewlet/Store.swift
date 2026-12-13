@@ -8,6 +8,8 @@ final class Store {
     private let defaults: UserDefaults
     private var connection: Connection?
     private var renewals: [Renewal] = []
+    private var lastAttempt = Date.distantPast
+    private var retryMinutes: Int?
     private(set) var lastUpdate: Date?
     private(set) var failure: ConnectionError?
     private(set) var busy = false
@@ -17,6 +19,7 @@ final class Store {
     var hidden: Bool { didSet { defaults.set(hidden, forKey: "hidden") } }
     var opacity: Double { didSet { defaults.set(opacity, forKey: "opacity") } }
     var theme: String { didSet { defaults.set(theme, forKey: "theme") } }
+    var retryingNetwork: Bool { retryMinutes != nil }
     var site: URL? { connection?.site }
     var now = Date()
     var items: [Renewal] { renewals.filter { $0.daysLeft(from: now) >= 0 } }
@@ -65,8 +68,21 @@ final class Store {
         try storage.remove()
         connection = nil
         failure = nil
+        retryMinutes = nil
         renewals = []
         lastUpdate = nil
+    }
+
+    func refreshIfNeeded(at date: Date = Date(), networkAvailable: Bool = false) async {
+        now = date
+        if networkAvailable {
+            guard retryingNetwork else { return }
+        } else {
+            // A path can become usable before the failed request finishes. Retry on the minute timer too.
+            let minutes = min(interval, retryMinutes ?? interval)
+            guard date.timeIntervalSince(lastAttempt) >= Double(minutes * 60) else { return }
+        }
+        await refresh()
     }
 
     func refresh() async {
@@ -81,6 +97,14 @@ final class Store {
     }
 
     private func recordFailure(_ error: Error) {
+        lastAttempt = Date()
+        switch (error as? URLError)?.code {
+        case .notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotFindHost,
+            .cannotConnectToHost, .dnsLookupFailed:
+            retryMinutes = min(interval, max(1, (retryMinutes ?? 0) * 2))
+        default:
+            retryMinutes = nil
+        }
         failure = error as? ConnectionError ?? .unavailable
         if failure == .denied {
             renewals = []
@@ -92,6 +116,8 @@ final class Store {
         now = Date()
         renewals = results
         lastUpdate = now
+        lastAttempt = now
+        retryMinutes = nil
         failure = nil
     }
 

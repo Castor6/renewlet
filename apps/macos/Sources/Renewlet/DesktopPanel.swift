@@ -2,6 +2,8 @@ import SwiftUI
 
 final class DesktopPanel: NSPanel {
     private static let frameKey = "desktopFrame"
+    private static let screenKey = "desktopScreen"
+    private static let boundsKey = "desktopVisibleFrame"
     private let defaults: UserDefaults
     private var drag: (origin: NSRect, start: NSPoint, resize: Bool)?
     fileprivate let controls = NSHashTable<NSView>.weakObjects()
@@ -28,18 +30,56 @@ final class DesktopPanel: NSPanel {
     }
 
     func restore(reset: Bool = false) {
-        guard let main = NSScreen.main?.visibleFrame else { return }
-        var rect = NSRect(x: main.minX + 24, y: main.maxY - 360, width: 360, height: 336)
-        if !reset, let saved = defaults.string(forKey: Self.frameKey) {
-            let old = NSRectFromString(saved)
-            if NSScreen.screens.contains(where: { $0.visibleFrame.contains(old) }) { rect = old }
+        guard let main = NSScreen.main else { return }
+        let screens = [main] + NSScreen.screens.filter { $0 != main }
+        restore(on: screens.map { Display(id: $0.displayID, bounds: $0.visibleFrame) }, reset: reset)
+    }
+
+    struct Display {
+        let id: String?
+        let bounds: NSRect
+    }
+
+    func restore(on displays: [Display], reset: Bool = false) {
+        guard let main = displays.first else { return }
+        let saved = NSRectFromString(defaults.string(forKey: Self.frameKey) ?? "")
+        var bounds = main.bounds
+        var rect = NSRect(x: bounds.minX + 24, y: bounds.maxY - 360, width: 360, height: 336)
+        if !reset, !saved.isEmpty, !saved.isInfinite {
+            rect = saved
+            if let id = defaults.string(forKey: Self.screenKey) {
+                bounds = displays.first { $0.id == id }?.bounds ?? main.bounds
+            } else {
+                // Older installations only saved global coordinates.
+                bounds = displays.max { overlap($0.bounds, saved) < overlap($1.bounds, saved) }?.bounds ?? bounds
+            }
+            let previous = NSRectFromString(defaults.string(forKey: Self.boundsKey) ?? "")
+            if !previous.isEmpty {
+                // Keep the margins to the nearest edges, even when a display is temporarily absent.
+                let right = previous.maxX - saved.maxX < saved.minX - previous.minX
+                let top = previous.maxY - saved.maxY < saved.minY - previous.minY
+                rect.origin.x += right ? bounds.maxX - previous.maxX : bounds.minX - previous.minX
+                rect.origin.y += top ? bounds.maxY - previous.maxY : bounds.minY - previous.minY
+            }
         }
+        rect.size.width = max(minSize.width, min(rect.width, bounds.width))
+        rect.size.height = max(minSize.height, min(rect.height, bounds.height))
+        rect.origin.x = max(bounds.minX, min(rect.minX, bounds.maxX - rect.width))
+        rect.origin.y = max(bounds.minY, min(rect.minY, bounds.maxY - rect.height))
         setFrame(rect, display: true)
-        savePosition()
+        // Login and display changes can report transient bounds. Only user actions change the preference.
+        if reset { savePosition() }
+    }
+
+    private func overlap(_ bounds: NSRect, _ rect: NSRect) -> CGFloat {
+        let intersection = bounds.intersection(rect)
+        return intersection.width * intersection.height
     }
 
     private func savePosition() {
         defaults.set(NSStringFromRect(frame), forKey: Self.frameKey)
+        defaults.set(screen?.displayID, forKey: Self.screenKey)
+        defaults.set(screen.map { NSStringFromRect($0.visibleFrame) }, forKey: Self.boundsKey)
     }
 
     override func sendEvent(_ event: NSEvent) {
@@ -89,6 +129,15 @@ final class DesktopPanel: NSPanel {
                 x: max(screen.minX, min(original.minX + dx, screen.maxX - original.width)),
                 y: max(screen.minY, min(original.minY + dy, screen.maxY - original.height))
             ))
+    }
+}
+
+private extension NSScreen {
+    var displayID: String? {
+        guard let number = deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
+            let uuid = CGDisplayCreateUUIDFromDisplayID(number)?.takeRetainedValue()
+        else { return nil }
+        return CFUUIDCreateString(nil, uuid) as String
     }
 }
 
