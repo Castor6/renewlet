@@ -1,3 +1,4 @@
+import Network
 import SwiftUI
 
 @main @MainActor
@@ -17,12 +18,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private lazy var panel = DesktopPanel(store: store) { [weak self] in self?.showSettings() }
     private var settingsWindow: NSWindow?
     private var status: NSStatusItem?
-    private var lastAttempt = Date.distantPast
+    private let network = NWPathMonitor()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         configureMenu()
         panel.orderFrontRegardless()
         applyTheme()
+        network.pathUpdateHandler = { [weak self] path in
+            guard path.status == .satisfied else { return }
+            Task { @MainActor [weak self] in
+                await self?.store.refreshIfNeeded(networkAvailable: true)
+            }
+        }
+        network.start(queue: .main)
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(refresh), name: NSWorkspace.didWakeNotification, object: nil
         )
@@ -46,18 +54,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     @objc private func tick() {
-        store.now = Date()
-        if store.now.timeIntervalSince(max(lastAttempt, store.lastUpdate ?? .distantPast))
-            >= Double(store.interval * 60)
-        {
-            refresh()
-        }
+        Task { await store.refreshIfNeeded() }
     }
 
     @objc private func refresh() {
         store.now = Date()
         guard !store.busy, store.site != nil else { return }
-        lastAttempt = store.now
         Task { await store.refresh() }
     }
 

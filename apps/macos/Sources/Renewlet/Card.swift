@@ -37,9 +37,16 @@ struct Card: View {
             .padding(.horizontal, 16).frame(height: 52)
 
             if let failure = store.failure, store.lastUpdate == nil {
-                message("exclamationmark.icloud", "同步失败", failure.localizedDescription, "检查连接")
+                if store.retryingNetwork {
+                    message("exclamationmark.icloud", "暂时无法连接", "网络恢复后会自动重试。", "立即重试") {
+                        Task { await store.refresh() }
+                    }
+                    .disabled(store.busy)
+                } else {
+                    message("exclamationmark.icloud", "同步失败", failure.localizedDescription, "检查连接", settings)
+                }
             } else if store.site == nil {
-                message("calendar.badge.clock", "连接你的订阅账本", "查看下一笔续费的日期和金额", "连接 Renewlet")
+                message("calendar.badge.clock", "连接你的订阅账本", "查看下一笔续费的日期和金额", "连接 Renewlet", settings)
             } else if store.lastUpdate == nil {
                 Spacer()
                 Text("正在同步订阅…").foregroundStyle(.secondary)
@@ -121,13 +128,15 @@ struct Card: View {
             .accessibilityLabel(label)
     }
 
-    private func message(_ symbol: String, _ title: String, _ detail: String, _ action: String) -> some View {
+    private func message(
+        _ symbol: String, _ title: String, _ detail: String, _ label: String, _ action: @escaping () -> Void
+    ) -> some View {
         VStack(spacing: 8) {
             Spacer()
             Image(systemName: symbol).font(.system(size: 30)).foregroundStyle(.teal)
             Text(title).font(.headline)
             Text(detail).foregroundStyle(.secondary).font(.callout).multilineTextAlignment(.center)
-            Button(action, action: settings).buttonStyle(.borderedProminent).tint(.teal).background(
+            Button(label, action: action).buttonStyle(.borderedProminent).tint(.teal).background(
                 WindowControl()
             ).padding(.top, 4)
             Spacer()
