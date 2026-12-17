@@ -77,6 +77,35 @@ private final class MemoryStorage: ConnectionStorage {
     func remove() { value = nil }
 }
 
+@MainActor @Test(arguments: [Notification.Name.NSCalendarDayChanged, NSWorkspace.didWakeNotification])
+func backgroundNotificationRefreshesWidget(_ name: Notification.Name) async throws {
+    let storage = MemoryStorage()
+    storage.value = try Connection(address: "https://example.org", input: testToken)
+    let store = Store(storage: storage) { _, _ in [] }
+    store.now = .distantPast
+    let delegate = AppDelegate(store: store)
+    let calendar = NotificationCenter()
+    let workspace = NotificationCenter()
+    delegate.observeRefreshNotifications(calendar: calendar, workspace: workspace)
+    defer {
+        calendar.removeObserver(delegate)
+        workspace.removeObserver(delegate)
+    }
+
+    let center = name == .NSCalendarDayChanged ? calendar : workspace
+    await Task.detached {
+        dispatchPrecondition(condition: .notOnQueue(.main))
+        center.post(name: name, object: nil)
+    }.value
+
+    let deadline = ContinuousClock.now + .seconds(2)
+    while store.lastUpdate == nil && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(store.lastUpdate != nil)
+    #expect(store.now > .distantPast)
+}
+
 @MainActor @Test func connectionLifecycle() async throws {
     let storage = MemoryStorage()
     let suite = UUID().uuidString
