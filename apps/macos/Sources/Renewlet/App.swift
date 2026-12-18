@@ -14,11 +14,15 @@ struct RenewletApp {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
-    private let store = Store()
+    private let store: Store
     private lazy var panel = DesktopPanel(store: store) { [weak self] in self?.showSettings() }
     private var settingsWindow: NSWindow?
     private var status: NSStatusItem?
     private let network = NWPathMonitor()
+
+    init(store: Store = Store()) {
+        self.store = store
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         configureMenu()
@@ -31,16 +35,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             }
         }
         network.start(queue: .main)
-        NSWorkspace.shared.notificationCenter.addObserver(
-            self, selector: #selector(refresh), name: NSWorkspace.didWakeNotification, object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(refresh), name: .NSCalendarDayChanged, object: nil
-        )
+        observeRefreshNotifications()
         let timer = Timer(timeInterval: 60, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
         timer.tolerance = 5
         RunLoop.main.add(timer, forMode: .common)
         if store.site == nil { showSettings() } else { refresh() }
+    }
+
+    func observeRefreshNotifications(
+        calendar: NotificationCenter = .default, workspace: NotificationCenter = NSWorkspace.shared.notificationCenter
+    ) {
+        let selector = #selector(refreshAfterNotification(_:))
+        workspace.addObserver(self, selector: selector, name: NSWorkspace.didWakeNotification, object: nil)
+        calendar.addObserver(self, selector: selector, name: .NSCalendarDayChanged, object: nil)
+    }
+
+    // NotificationCenter invokes selectors on the posting thread, including at midnight.
+    @objc nonisolated private func refreshAfterNotification(_ notification: Notification) {
+        Task { @MainActor [weak self] in self?.refresh() }
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {

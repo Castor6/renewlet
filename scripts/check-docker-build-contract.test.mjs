@@ -21,7 +21,7 @@ COPY apps/web apps/web
 COPY packages/shared packages/shared
 RUN pnpm --filter @renewlet/client build
 RUN pnpm --filter @renewlet/client build:docker-sidecars
-FROM golang:1.27.4-alpine AS server-builder
+FROM golang:1.27.5-alpine AS server-builder
 COPY --from=client-builder /app/apps/web/dist ./internal/static/public
 RUN CGO_ENABLED=0 go build -o /out/renewlet ./cmd/renewlet \\
   && CGO_ENABLED=0 go build -o /out/container-init ./cmd/container-init

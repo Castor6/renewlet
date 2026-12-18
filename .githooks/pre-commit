@@ -5,3 +5,10 @@ if ! git diff --cached --check; then
   echo '提交已阻止：请修正上述暂存文件的空白问题，重新 git add 后再提交。' >&2
   exit 1
 fi
+
+if ! git diff --cached --quiet -- .changeset; then
+  if ! node scripts/release-check.mjs --staged; then
+    echo '提交已阻止：请检查暂存的 changeset 包名、版本类型和说明，修正后重新 git add。' >&2
+    exit 1
+  fi
+fi

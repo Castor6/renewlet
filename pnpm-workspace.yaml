@@ -17,5 +17,4 @@ minimumReleaseAgeExclude:
   - '@redocly/cli@2.45.0'
   - lucide-react@1.29.0
   - tsx@4.23.9
-  - vite@8.3.4
   - undici@8.12.4
