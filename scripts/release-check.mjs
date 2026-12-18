@@ -12,6 +12,18 @@ const note = (path) => /^\.changeset\/[^./][^/]*\.md$/.test(path) && path !== ".
 const git = (root, ...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 const files = (root, base, head) => git(root, "diff", "--name-only", "--no-renames", "-z", base, head).split("\0").filter(Boolean);
 
+// Changesets CLI can leave a blank line before the closing YAML delimiter.
+function validateNote(path, content) {
+  assert.match(content, /^---\r?\n(["']?)renewlet\1: (?:patch|minor|major)\r?\n(?:\r?\n)*---\r?\n\s*\S/, `Invalid release note: ${path}`);
+}
+
+function checkStagedNotes(root) {
+  const paths = git(root, "diff", "--cached", "--name-only", "--no-renames", "--diff-filter=AMT", "-z", "--", ".changeset");
+  for (const path of paths.split("\0").filter(note)) {
+    validateNote(path, git(root, "show", `:${path}`));
+  }
+}
+
 export function checkRelease({ root = process.cwd(), base = "", head = "HEAD", versionPR = false } = {}) {
   if (base) head = git(root, "rev-parse", head).trim();
   const read = (path) => base ? git(root, "show", `${head}:${path}`) : readFileSync(join(root, path), "utf8");
@@ -22,9 +34,7 @@ export function checkRelease({ root = process.cwd(), base = "", head = "HEAD", v
   const pathsAtHead = base ? git(root, "ls-tree", "-r", "--name-only", "-z", head, "--", ".changeset").split("\0") :
     readdirSync(join(root, ".changeset")).map((name) => ".changeset/" + name);
   const notes = new Set(pathsAtHead.filter(note));
-  for (const path of notes) {
-    assert.match(read(path), /^---\r?\n(["']?)renewlet\1: (?:patch|minor|major)\r?\n---\r?\n\s*\S/, `Invalid release note: ${path}`);
-  }
+  for (const path of notes) validateNote(path, read(path));
   if (!base) return;
   const paths = files(root, base, head);
   const tracked = git(root, "ls-tree", base, "--", "package.json").trim();
@@ -68,6 +78,10 @@ export function checkRelease({ root = process.cwd(), base = "", head = "HEAD", v
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  checkRelease({ base: process.env.RELEASE_BASE ?? process.argv[2] ?? "", head: process.env.RELEASE_HEAD ?? "HEAD", versionPR: process.env.VERSION_PR === "true" });
-  console.log("Release metadata and changesets passed.");
+  if (process.argv[2] === "--staged") {
+    checkStagedNotes(process.cwd());
+  } else {
+    checkRelease({ base: process.env.RELEASE_BASE ?? process.argv[2] ?? "", head: process.env.RELEASE_HEAD ?? "HEAD", versionPR: process.env.VERSION_PR === "true" });
+    console.log("Release metadata and changesets passed.");
+  }
 }

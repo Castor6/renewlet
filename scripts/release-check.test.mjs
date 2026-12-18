@@ -140,3 +140,41 @@ test("ordinary PRs can only add valid notes and cannot author the changelog", (t
   f.write("CHANGELOG.md", "manually generated"); f.commit();
   assert.throws(() => checkRelease({ root: f.root, base }), /update CHANGELOG/);
 });
+
+test("accepts CLI frontmatter spacing without weakening release note validation", (t) => {
+  const f = fixture(t);
+  const path = ".changeset/spacing.md";
+  const valid = "---\nrenewlet: patch\n\n---\n\n修复问题。\n";
+  for (const content of [valid, valid.replaceAll("\n", "\r\n"), note("minor", "更新功能。")]) {
+    f.write(path, content);
+    f.commit();
+    checkRelease({ root: f.root, base: f.base });
+  }
+  for (const content of [
+    valid.replace("renewlet", "other"), valid.replace("patch", "beta"),
+    valid.replace("修复问题。", "  "), valid.replace("patch", "patch\nrenewlet: minor"),
+    valid.replace("renewlet", '"renewlet'),
+  ]) {
+    f.write(path, content);
+    assert.throws(() => checkRelease({ root: f.root }), /Invalid release note|Duplicate package/);
+  }
+});
+
+test("pre-commit checks the staged note even when the working copy differs", (t) => {
+  const f = fixture(t);
+  for (const script of ["scripts/release-check.mjs", "scripts/ci.mjs"]) {
+    f.write(script, readFileSync(join(project, script), "utf8"));
+  }
+  f.git("config", "core.hooksPath", join(project, ".githooks"));
+  const path = ".changeset/partial.md";
+  const valid = "---\nrenewlet: patch\n\n---\n\n修复问题。\n";
+  f.write(path, "invalid");
+  f.git("add", path);
+  f.write(path, valid);
+  assert.throws(() => f.git("commit", "-m", "test: reject invalid index"), /Invalid release note/);
+  f.git("add", path);
+  f.write(path, "unstaged");
+  f.git("commit", "-m", "test: accept valid index");
+  assert.equal(f.git("show", "HEAD:" + path), valid.trim());
+  assert.equal(readFileSync(join(f.root, path), "utf8"), "unstaged");
+});
