@@ -10,10 +10,12 @@ import {
   useQuery,
   type QueryClient,
 } from "@tanstack/react-query";
-import { ApiError } from "@/lib/api-client";
+import { ApiError, apiFetch } from "@/lib/api-client";
+import { observeSessionActivity } from "@/lib/session-renewal";
 import { appQueryClient } from "@/lib/app-query-client";
 import { getLocaleHeaders } from "@/i18n/api-locale";
 import {
+  canRestoreProductSession,
   getProductCsrfHeader,
   isProductSessionFresh,
   readProductSessionRecord,
@@ -37,6 +39,8 @@ export type SessionData = SessionResponse;
 export interface UseSessionResult {
   data: SessionData | null;
   isPending: boolean;
+  loginKey: string | undefined;
+  retrySession?: () => void;
 }
 
 interface PasskeySignInOptions {
@@ -98,48 +102,49 @@ async function fetchLogin(input: RequestInfo, init?: RequestInit): Promise<Login
   return parsed.data.data;
 }
 
-async function requestFreshSession(key: string, signal: AbortSignal): Promise<SessionData | null> {
-  try {
-    const session = await fetchSession("/api/app/auth/session", { signal });
-    const currentRecord = readProductSessionRecord();
-    if (sessionRecordKey(currentRecord) === key) {
-      writeProductSession(session);
-      return session;
-    }
-    return currentRecord?.value ?? null;
-  } catch (error) {
-    if (signal.aborted) throw error;
-    const currentRecord = readProductSessionRecord();
-    if (sessionRecordKey(currentRecord) === key) {
-      writeProductSession(null);
-      return null;
-    }
-    return currentRecord?.value ?? null;
-  }
-}
-
-function refreshSession(signal: AbortSignal): Promise<SessionData | null> {
-  const record = readProductSessionRecord();
-  if (!record) return Promise.resolve(null);
-  return requestFreshSession(sessionRecordKey(record), signal);
-}
-
 function sessionRecordKey(record: ProductSessionRecord | null): string {
-  if (!record) return "";
+  if (!record) return canRestoreProductSession() ? "restore" : "";
   return `${record.value.user.id}:${record.value.session.expiresAt}:${record.verifiedAt}`;
 }
 
+async function refreshSession(signal: AbortSignal): Promise<SessionData | null> {
+  const record = readProductSessionRecord();
+  const key = sessionRecordKey(record);
+  if (!key) return null;
+  let session: SessionData | null;
+  try {
+    session = await apiFetch("/api/app/auth/session", sessionResponseSchema, {
+      signal,
+      cache: "no-store",
+      authMode: "none",
+    });
+  } catch (error) {
+    if (signal.aborted) throw error;
+    const current = readProductSessionRecord();
+    if (sessionRecordKey(current) !== key) return current?.value ?? null;
+    // A proxy error, malformed response or transport failure cannot prove logout.
+    if (!(error instanceof ApiError && error.status === 401 && error.code === "UNAUTHORIZED")) throw error;
+    session = null;
+  }
+  signal.throwIfAborted();
+  const current = readProductSessionRecord();
+  if (sessionRecordKey(current) !== key) return current?.value ?? null;
+  writeProductSession(session, { refresh: true });
+  return session;
+}
+
 function sessionQueryOptions(sessionRecord: ProductSessionRecord | null) {
+  const fresh = isProductSessionFresh(sessionRecord, SESSION_STALE_TIME_MS) ? sessionRecord : null;
   return queryOptions({
     queryKey: SESSION_QUERY_KEY,
     queryFn: ({ signal }) => refreshSession(signal),
-    initialData: () => sessionRecord?.value ?? null,
-    initialDataUpdatedAt: () => sessionRecord?.verifiedAt ?? 0,
-    enabled: Boolean(sessionRecord),
-    retry: false,
+    initialData: () => fresh?.value ?? null,
+    initialDataUpdatedAt: () => fresh?.verifiedAt ?? 0,
+    enabled: Boolean(sessionRecord) || canRestoreProductSession(),
+    retry: 1,
     staleTime: SESSION_STALE_TIME_MS,
-    refetchOnReconnect: false,
-    refetchOnWindowFocus: false,
+    refetchOnReconnect: true,
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -147,13 +152,18 @@ function useProductSession(): UseSessionResult {
   const sessionRecord = readProductSessionRecord();
   const sessionQuery = useQuery(sessionQueryOptions(sessionRecord));
 
-  const isInitialValidation =
-    sessionQuery.fetchStatus === "fetching" &&
-    !isProductSessionFresh(sessionRecord, SESSION_STALE_TIME_MS);
-
+  if (sessionQuery.isError || sessionQuery.fetchStatus === "paused") {
+    return {
+      data: null,
+      loginKey: undefined,
+      isPending: true,
+      retrySession: () => { void sessionQuery.refetch({ cancelRefetch: false }); },
+    };
+  }
   return {
     data: sessionQuery.data ?? null,
-    isPending: isInitialValidation,
+    loginKey: sessionRecord?.loginKey,
+    isPending: sessionQuery.isFetching && !isProductSessionFresh(sessionRecord, SESSION_STALE_TIME_MS),
   };
 }
 
@@ -169,12 +179,9 @@ export function initializeProductSessionQuery(queryClient: QueryClient): () => v
     observer.setOptions(sessionQueryOptions(record));
   };
   const unsubscribeSession = subscribeProductSession(sync);
-  sync();
-  const unsubscribeObserver = observer.subscribe(() => undefined);
-
-  // 应用级 observer 跨越 StrictMode 的探测性卸载；TanStack Query 因而独占请求去重、取消和缓存所有权。
+  const stopActivity = observeSessionActivity(observer);
   return () => {
-    unsubscribeObserver();
+    stopActivity();
     unsubscribeSession();
   };
 }
@@ -243,14 +250,11 @@ export const authClient = {
   },
 
   async signOut() {
-    try {
-      // 先清掉本地 session 让受保护页面卸载，再取消查询并撤销服务端 session；否则自动挂载的设置读取会在 logout 后落成 401。
-      writeProductSession(null);
-      await appQueryClient.cancelQueries();
-      await fetch("/api/app/auth/logout", { method: "POST", headers: getProductCsrfHeader(), credentials: "include" });
-    } finally {
-      writeProductSession(null);
-    }
+    // Clear once before sending logout. A late response must not clear a newer login.
+    const cancelled = appQueryClient.cancelQueries();
+    writeProductSession(null, { signedOut: true });
+    await cancelled;
+    await fetch("/api/app/auth/logout", { method: "POST", headers: getProductCsrfHeader(), credentials: "include" });
   },
 
   async requestPasswordReset(email: string) {

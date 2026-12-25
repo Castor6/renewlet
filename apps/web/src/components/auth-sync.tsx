@@ -33,7 +33,7 @@ export function AuthSync() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { data: sessionData, isPending } = authClient.useSession();
+  const { data: sessionData, isPending, loginKey } = authClient.useSession();
   const previousSessionKeyRef = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
@@ -47,10 +47,10 @@ export function AuthSync() {
   }, [isPending, pathname, router, searchParams, sessionData?.session]);
 
   useEffect(() => {
-    // HttpOnly session token 不出站；用 user+expiresAt 这类非密快照识别登录、退出和续签后的缓存边界。
+    // Extending the same login must not discard queries or interrupt edits.
     if (isPending) return;
     const sessionKey = sessionData
-      ? `${sessionData.user.id}:${sessionData.session.expiresAt}`
+      ? `${sessionData.user.id}:${loginKey ?? sessionData.session.expiresAt}`
       : null;
     if (previousSessionKeyRef.current === undefined) {
       previousSessionKeyRef.current = sessionKey;
@@ -64,7 +64,7 @@ export function AuthSync() {
     clearCalendarFeedQueries(queryClient);
     queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY });
     queryClient.invalidateQueries({ queryKey: ["custom-config"] });
-  }, [isPending, queryClient, sessionData]);
+  }, [isPending, loginKey, queryClient, sessionData]);
 
   return null;
 }

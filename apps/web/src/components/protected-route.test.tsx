@@ -1,5 +1,5 @@
 // ProtectedRoute 测试守住私有页面延迟挂载和 next 参数保留，避免未登录时先打私有 API。
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { ProtectedRoute } from "./protected-route";
@@ -69,6 +69,17 @@ describe("ProtectedRoute", () => {
     expect(screen.queryByText("private settings")).not.toBeInTheDocument();
     expect(screen.getByTestId("settings-page-skeleton")).toHaveAttribute("aria-busy", "true");
     expect(screen.getByTestId("location")).toHaveTextContent("/settings?tab=notifications");
+  });
+
+  it("offers retry in place without mounting private content or redirecting", () => {
+    const retrySession = vi.fn();
+    mocks.useSession.mockReturnValue({ data: null, isPending: true, retrySession });
+    renderProtectedRoute();
+    expect(screen.queryByText("private settings")).not.toBeInTheDocument();
+    expect(screen.getByTestId("location")).toHaveTextContent("/settings?tab=notifications");
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button"));
+    expect(retrySession).toHaveBeenCalledTimes(1);
   });
 
   it("keeps rendering protected content while a cached session refreshes", () => {
