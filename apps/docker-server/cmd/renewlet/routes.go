@@ -89,6 +89,7 @@ func registerRoutes(app core.App, router *router.Router[*core.RequestEvent]) []a
 
 	api.POST("/api/app/auth/login", func(e *core.RequestEvent) error { return handleAuthLogin(app, e) })
 	api.GET("/api/app/auth/session", func(e *core.RequestEvent) error { return handleAuthSession(app, e) })
+	api.POST("/api/app/auth/session/renew", func(e *core.RequestEvent) error { return handleAuthSessionRenew(app, e) })
 	api.POST("/api/app/auth/logout", func(e *core.RequestEvent) error { return handleAuthLogout(app, e) })
 	api.POST("/api/app/auth/mfa/verify", func(e *core.RequestEvent) error { return handleMFAVerify(app, e) })
 	api.POST("/api/app/auth/passkeys/authenticate/options", func(e *core.RequestEvent) error {

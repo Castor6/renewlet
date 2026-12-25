@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,4 +91,135 @@ func reloadSessionForBearer(t *testing.T, app core.App, token string) *core.Reco
 		t.Fatal(err)
 	}
 	return session
+}
+
+func TestSessionSlidingExpiry(t *testing.T) {
+	app := newSchemaTestApp(t)
+	if err := ensureSchema(app); err != nil {
+		t.Fatal(err)
+	}
+	registerRecordHooks(app)
+	_, auth := createRouteTestUser(t, app, "sliding")
+	token, csrf := routeTestProductSessionParts(t, auth)
+	session := reloadSessionForBearer(t, app, auth)
+	const endpoint = "/api/app/auth/session/renew"
+	headers := map[string]string{"X-Forwarded-Proto": "https"}
+	original := session.GetString("expiresAt")
+	fresh := serveTestRequestWithHeaders(t, app, http.MethodPost, endpoint, "", auth, headers)
+	if fresh.Code != 200 || reloadSessionForBearer(t, app, auth).GetString("expiresAt") != original {
+		t.Fatal("a fresh session must retain its original deadline")
+	}
+
+	now := time.Now().UTC()
+	setAge := func(age time.Duration) string {
+		t.Helper()
+		old := now.Add(appSessionTTL - age).Format(time.RFC3339Nano)
+		session.Set("expiresAt", old)
+		if err := app.Save(session); err != nil {
+			t.Fatal(err)
+		}
+		return old
+	}
+	before := setAge(24*time.Hour - time.Minute)
+	early := serveTestRequest(t, app, http.MethodPost, endpoint, "", auth)
+	if early.Code != 200 || decodeAPISuccessDataForTest[sessionResponse](t, early.Body.Bytes()).Session.ExpiresAt != before {
+		t.Fatal("early renewal changed the deadline")
+	}
+	for _, cookie := range early.Result().Cookies() {
+		if cookie.MaxAge > int((appSessionTTL - 24*time.Hour + time.Minute).Seconds()) {
+			t.Fatal("early renewal must only set the remaining cookie lifetime")
+		}
+	}
+
+	old := setAge(24 * time.Hour)
+	for _, path := range []string{"/api/app/auth/session", "/api/app/settings"} {
+		res := serveTestRequestWithHeaders(t, app, http.MethodGet, path, "", auth, map[string]string{appCSRFHeaderName: csrf})
+		if res.Code != 200 || len(res.Result().Cookies()) != 0 || reloadSessionForBearer(t, app, auth).GetString("expiresAt") != old {
+			t.Fatal("read-only checks cannot renew")
+		}
+	}
+
+	for _, invalid := range []map[string]string{
+		{"Cookie": appSessionCookieName + "=" + token},
+		{"Cookie": appSessionCookieName + "=" + token, appCSRFHeaderName: "wrong"},
+		{"Cookie": appSessionCookieName + "=" + token, appCSRFHeaderName: csrf, "Sec-Fetch-Site": "cross-site"},
+	} {
+		res := serveTestRequestWithHeaders(t, app, http.MethodPost, endpoint, "", "", invalid)
+		if res.Code != 403 || len(res.Result().Cookies()) != 0 || reloadSessionForBearer(t, app, auth).GetString("expiresAt") != old {
+			t.Fatal("renewal requires same origin and a valid CSRF header")
+		}
+	}
+	res := serveTestRequestWithHeaders(t, app, http.MethodPost, endpoint, "", auth, headers)
+	if res.Code != 200 || res.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("unexpected renewal response: %d: %s", res.Code, res.Body.String())
+	}
+	data := decodeAPISuccessDataForTest[sessionResponse](t, res.Body.Bytes())
+	next := data.Session.ExpiresAt
+	deadline, err := time.Parse(time.RFC3339Nano, next)
+	if err != nil || deadline.Before(now.Add(30*24*time.Hour)) || deadline.After(time.Now().Add(30*24*time.Hour)) {
+		t.Fatal("renewal must extend the session to 30 days from now")
+	}
+	if strings.Contains(res.Body.String(), token) || strings.Contains(res.Body.String(), csrf) {
+		t.Fatal("session credentials must stay out of JSON")
+	}
+	if parseProductSessionAuthFromResponse(t, res.Result()) != auth {
+		t.Fatal("renewal must preserve credentials for concurrent requests")
+	}
+	for _, cookie := range res.Result().Cookies() {
+		if !cookie.Secure || cookie.SameSite != http.SameSiteLaxMode || cookie.Path != "/" ||
+			cookie.MaxAge < int(appSessionTTL.Seconds())-1 || !cookie.Expires.Equal(deadline.Truncate(time.Second)) {
+			t.Fatal("renewed cookie attributes do not match the session")
+		}
+	}
+
+	// An older API read can finish its audit update after the renewal.
+	session.Set("lastSeenAt", now.Add(-time.Hour).Format(time.RFC3339Nano))
+	if err := touchAppSession(app, session, now); err != nil {
+		t.Fatal(err)
+	}
+	if reloadSessionForBearer(t, app, auth).GetString("expiresAt") != next {
+		t.Fatal("audit update overwrote the renewal")
+	}
+	// Retry after a lost response.
+	replay := serveTestRequestWithHeaders(t, app, http.MethodPost, endpoint, "", auth, headers)
+	if replay.Code != 200 || len(replay.Result().Cookies()) != 2 || decodeAPISuccessDataForTest[sessionResponse](t, replay.Body.Bytes()).Session.ExpiresAt != next {
+		t.Fatal("retry must resynchronize cookies without extending the deadline again")
+	}
+}
+
+func TestSessionRenewalRejectsInvalidSessions(t *testing.T) {
+	app := newSchemaTestApp(t)
+	if err := ensureSchema(app); err != nil {
+		t.Fatal(err)
+	}
+	registerRecordHooks(app)
+	for _, scenario := range []string{"expired", "invalid", "revoked", "banned"} {
+		t.Run(scenario, func(t *testing.T) {
+			user, auth := createRouteTestUser(t, app, scenario)
+			session := reloadSessionForBearer(t, app, auth)
+			session.Set("expiresAt", time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano))
+			switch scenario {
+			case "expired":
+				session.Set("expiresAt", time.Now().UTC().Add(-time.Second).Format(time.RFC3339Nano))
+			case "invalid":
+				session.Set("expiresAt", "not-a-date")
+			case "banned":
+				user.Set("banned", true)
+				if err := app.Save(user); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "revoked" {
+				if err := app.Delete(session); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := app.Save(session); err != nil {
+				t.Fatal(err)
+			}
+			res := serveTestRequest(t, app, http.MethodPost, "/api/app/auth/session/renew", "", auth)
+			if res.Code != 401 || len(res.Result().Cookies()) != 0 || !strings.Contains(res.Body.String(), "UNAUTHORIZED") {
+				t.Fatalf("expected product 401 without cookies, got %d: %s", res.Code, res.Body.String())
+			}
+		})
+	}
 }

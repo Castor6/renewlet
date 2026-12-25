@@ -18,14 +18,15 @@ import (
 )
 
 const (
-	appSessionTTL        = 30 * 24 * time.Hour
-	mfaAuthTicketTTL     = 5 * time.Minute
-	appSessionTokenN     = 32
-	appSessionCSRFTokens = 32
-	mfaTicketTokenN      = 32
-	appSessionCookieName = "renewlet_session"
-	appCSRFCookieName    = "renewlet_csrf"
-	appCSRFHeaderName    = "X-Renewlet-CSRF"
+	appSessionTTL           = 30 * 24 * time.Hour
+	appSessionRenewInterval = 24 * time.Hour
+	mfaAuthTicketTTL        = 5 * time.Minute
+	appSessionTokenN        = 32
+	appSessionCSRFTokens    = 32
+	mfaTicketTokenN         = 32
+	appSessionCookieName    = "renewlet_session"
+	appCSRFCookieName       = "renewlet_csrf"
+	appCSRFHeaderName       = "X-Renewlet-CSRF"
 	// Docker/Go 与 Worker 共享 15 分钟审计写入窗口；这些字段不参与授权，不能因为节流改变 session/token 有效性。
 	auditTouchInterval = 15 * time.Minute
 )
@@ -42,8 +43,8 @@ func appAuthMiddleware(app core.App) *hook.Handler[*core.RequestEvent] {
 				return e.UnauthorizedError(serverText(locale, "auth.loginRequired"), nil)
 			}
 			user, session, err := appAuthRecordByToken(app, token)
-			if err != nil || user == nil || session == nil {
-				return e.UnauthorizedError(serverText(locale, "auth.sessionExpired"), err)
+			if err != nil {
+				return appSessionError(e, err)
 			}
 			if err := validateAppSessionCSRF(e.Request, session); err != nil {
 				return e.ForbiddenError(serverText(locale, "auth.sessionExpired"), err)
@@ -51,13 +52,8 @@ func appAuthMiddleware(app core.App) *hook.Handler[*core.RequestEvent] {
 			if user.GetBool("banned") {
 				return e.UnauthorizedError(localizedDisabledBanReason(locale), nil)
 			}
-			now := time.Now().UTC()
-			if shouldTouchAuditTimestamp(session.GetString("lastSeenAt"), now) {
-				// lastSeenAt 只是会话活跃审计，不参与授权或续期；节流写入避免所有只读 API 都放大成 SQLite write。
-				session.Set("lastSeenAt", now.Format(time.RFC3339Nano))
-				if err := app.Save(session); err != nil {
-					return e.InternalServerError(serverText(locale, "common.internalError"), err)
-				}
+			if err := touchAppSession(app, session, time.Now().UTC()); err != nil {
+				return appSessionError(e, err)
 			}
 			e.Auth = user
 			return e.Next()
@@ -128,25 +124,82 @@ func preparePrimaryLogin(app core.App, e *core.RequestEvent, user *core.Record) 
 	return result, err
 }
 
-func handleAuthSession(app core.App, e *core.RequestEvent) error {
+func appSessionError(e *core.RequestEvent, err error) error {
 	locale := requestLocale(e.Request)
-	token := sessionTokenFromRequest(e.Request)
-	user, session, err := appAuthRecordByToken(app, token)
-	if err != nil || user == nil || session == nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		return e.UnauthorizedError(serverText(locale, "auth.sessionExpired"), err)
 	}
-	if user.GetBool("banned") {
-		return e.UnauthorizedError(localizedDisabledBanReason(locale), nil)
+	return e.InternalServerError(serverText(locale, "common.internalError"), err)
+}
+
+// An audit write must never restore an old expiry after a concurrent renewal.
+func touchAppSession(app core.App, session *core.Record, now time.Time) error {
+	if !shouldTouchAuditTimestamp(session.GetString("lastSeenAt"), now) {
+		return nil
 	}
-	now := time.Now().UTC()
-	if shouldTouchAuditTimestamp(session.GetString("lastSeenAt"), now) {
-		// session restore 同样只写审计时间，不续期；和 appAuthMiddleware 共用节流口径，避免刷新页放大写库。
-		session.Set("lastSeenAt", now.Format(time.RFC3339Nano))
-		if err := app.Save(session); err != nil {
-			return e.InternalServerError(serverText(locale, "common.internalError"), err)
-		}
+	_, err := app.DB().Update("app_sessions", dbx.Params{"lastSeenAt": now.Format(time.RFC3339Nano)},
+		dbx.HashExp{"id": session.Id}).Execute()
+	return err
+}
+
+func handleAuthSession(app core.App, e *core.RequestEvent) error {
+	e.Response.Header().Set("Cache-Control", "no-store")
+	token := sessionTokenFromRequest(e.Request)
+	user, session, err := appAuthRecordByToken(app, token)
+	if err != nil {
+		return appSessionError(e, err)
+	}
+	if user.GetBool("banned") {
+		return e.UnauthorizedError(localizedDisabledBanReason(requestLocale(e.Request)), nil)
+	}
+
+	if err := touchAppSession(app, session, time.Now().UTC()); err != nil {
+		return appSessionError(e, err)
 	}
 	return apiSuccessJSON(e, 200, sessionResponseFromRecord("", "", session.GetString("expiresAt"), user))
+}
+
+// Only explicit foreground activity extends a login. Serialize the validity check
+// and renewal with other writers so duplicate tabs cannot extend it twice.
+func handleAuthSessionRenew(app core.App, e *core.RequestEvent) error {
+	e.Response.Header().Set("Cache-Control", "no-store")
+	token := sessionTokenFromRequest(e.Request)
+	var response sessionResponse
+	err := app.RunInTransaction(func(tx core.App) error {
+		user, session, err := appAuthRecordByToken(tx, token)
+		if err != nil {
+			return appSessionError(e, err)
+		}
+		locale := requestLocale(e.Request)
+		if user.GetBool("banned") {
+			return e.UnauthorizedError(localizedDisabledBanReason(locale), nil)
+		}
+		if err := validateAppSessionCSRF(e.Request, session); err != nil {
+			return e.ForbiddenError(serverText(locale, "auth.sessionExpired"), err)
+		}
+
+		now := time.Now().UTC()
+		expiry, err := time.Parse(time.RFC3339Nano, session.GetString("expiresAt"))
+		if err != nil || !expiry.After(now) {
+			return appSessionError(e, sql.ErrNoRows)
+		}
+		// The previous issue time is exactly one TTL before the stored deadline.
+		if now.Add(appSessionTTL).Sub(expiry) >= appSessionRenewInterval {
+			session.Set("expiresAt", now.Add(appSessionTTL).Format(time.RFC3339Nano))
+			session.Set("lastSeenAt", now.Format(time.RFC3339Nano))
+			if err := tx.Save(session); err != nil {
+				return appSessionError(e, err)
+			}
+		}
+		csrf := strings.TrimSpace(e.Request.Header.Get(appCSRFHeaderName))
+		response = sessionResponseFromRecord(token, csrf, session.GetString("expiresAt"), user)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	// A retried request must also repair cookies if the first response was lost.
+	return sendAppSessionResponse(e, response)
 }
 
 func handleAuthLogout(app core.App, e *core.RequestEvent) error {
@@ -417,13 +470,14 @@ func appAuthRecordByToken(app core.App, token string) (*core.Record, *core.Recor
 	}
 	session, err := app.FindFirstRecordByFilter(
 		"app_sessions",
-		"tokenHash = {:hash} && expiresAt > {:now}",
-		dbx.Params{"hash": tokenHash(token), "now": nowString()},
+		"tokenHash = {:hash}",
+		dbx.Params{"hash": tokenHash(token)},
 	)
 	if err != nil {
 		return nil, nil, err
 	}
-	if strings.TrimSpace(session.GetString("csrfTokenHash")) == "" {
+	expiry, err := time.Parse(time.RFC3339Nano, session.GetString("expiresAt"))
+	if err != nil || !expiry.After(time.Now()) || strings.TrimSpace(session.GetString("csrfTokenHash")) == "" {
 		return nil, nil, sql.ErrNoRows
 	}
 	user, err := app.FindRecordById("users", session.GetString("user"))
@@ -593,13 +647,14 @@ func setAppSessionCookies(e *core.RequestEvent, token string, csrfToken string, 
 		return
 	}
 	secure := appSessionCookieSecure(e.Request)
-	maxAge := int(appSessionTTL.Seconds())
+	expiry := parseCookieExpiresAt(expiresAt)
+	maxAge := max(1, int(time.Until(expiry).Round(time.Second).Seconds()))
 	appendResponseCookie(e, &http.Cookie{
 		Name:     appSessionCookieName,
 		Value:    token,
 		Path:     "/",
 		MaxAge:   maxAge,
-		Expires:  parseCookieExpiresAt(expiresAt),
+		Expires:  expiry,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   secure,
@@ -609,7 +664,7 @@ func setAppSessionCookies(e *core.RequestEvent, token string, csrfToken string, 
 		Value:    csrfToken,
 		Path:     "/",
 		MaxAge:   maxAge,
-		Expires:  parseCookieExpiresAt(expiresAt),
+		Expires:  expiry,
 		HttpOnly: false,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   secure,
